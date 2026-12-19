@@ -1,0 +1,11 @@
+# Despliegue en Railway: un servicio construido con el Dockerfile y un volumen montado en /data.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/healthz"
+healthcheckTimeout = 30
+restartPolicyType = "ON_FAILURE"
+# Una sola réplica: SQLite admite un único proceso escritor.
+numReplicas = 1
