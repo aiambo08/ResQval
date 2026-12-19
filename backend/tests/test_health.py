@@ -15,7 +15,7 @@ def test_healthz_reports_database_and_schema(client: TestClient) -> None:
 
 
 def test_healthz_returns_503_when_database_is_closed(client: TestClient) -> None:
-    client.app.state.db.conn.close()
+    client.app.state.service.conn.close()
     response = client.get("/healthz")
     assert response.status_code == 503
     assert response.json() == {"ok": False, "database": "unavailable"}

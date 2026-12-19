@@ -1,49 +1,93 @@
-"""Aplicación FastAPI: API, salud y sala web (build estático del frontend)."""
+"""Aplicación FastAPI: API, tiempo real (SSE), salud y sala web (build estático)."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import logging
+import secrets
 import sqlite3
-import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from resqval import __version__
+from resqval.auth import COOKIE_NAME, Operator, find_operator, invalid_credentials, parse_operators
+from resqval.commands import Command, CommandResult
 from resqval.config import Settings, get_settings
-from resqval.db import connect, migrate, schema_version
+from resqval.domain import DomainError
+from resqval.festival import load_festival
+from resqval.schemas import (
+    CandidateOut,
+    ErrorOut,
+    LoginIn,
+    SessionOut,
+    StateOut,
+    TriageIn,
+    TriagePreview,
+)
+from resqval.service import Service
+
+log = logging.getLogger("resqval")
 
 # Prefijos que nunca deben caer en la página de la sala.
 RESERVED_PREFIXES = ("api", "healthz", "docs", "redoc", "openapi.json", "assets")
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+MAINTENANCE_SECONDS = 2.0
+STREAM_POLL_SECONDS = 0.5
+STREAM_KEEPALIVE_SECONDS = 15.0
+
+ERRORS = {401: {"model": ErrorOut}, 403: {"model": ErrorOut}, 409: {"model": ErrorOut}}
 
 
-class Database:
-    """Conexión única protegida por un candado: el MVP tiene un único proceso escritor."""
-
-    def __init__(self, path: Path | str) -> None:
-        self.conn: sqlite3.Connection = connect(path)
-        self.lock = threading.Lock()
-        with self.lock:
-            migrate(self.conn)
-
-    def close(self) -> None:
-        with self.lock:
-            self.conn.close()
+# ---------------------------------------------------------------------- dependencias
+# A nivel de módulo: con `from __future__ import annotations`, FastAPI resuelve los tipos
+# en los globales del módulo.
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def service_dep(request: Request) -> Service:
+    return request.app.state.service
+
+
+def operator_dep(request: Request, service: Annotated[Service, Depends(service_dep)]) -> Operator:
+    operator = _authenticate(request, service, request.app.state.operators)
+    if operator is None:
+        raise DomainError("unauthenticated", "Inicia sesión para continuar.", 401)
+    if request.method in UNSAFE_METHODS:
+        _check_origin(request)
+    return operator
+
+
+ServiceDep = Annotated[Service, Depends(service_dep)]
+OperatorDep = Annotated[Operator, Depends(operator_dep)]
+
+
+def create_app(settings: Settings | None = None, *, maintenance: bool = True) -> FastAPI:
     settings = settings or get_settings()
+    operators = parse_operators(settings)
+    secure_cookie = settings.env == "production"
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.db = Database(settings.db_path)
+        service = Service(settings.db_path, load_festival(settings.festival_path))
+        app.state.service = service
+        task = asyncio.create_task(_maintenance_loop(service)) if maintenance else None
         try:
             yield
         finally:
-            app.state.db.close()
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            service.close()
 
     app = FastAPI(
         title="ResQval",
@@ -53,25 +97,177 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
     )
     app.state.settings = settings
+    app.state.operators = operators
+
+    @app.exception_handler(DomainError)
+    async def domain_error(_: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            {"ok": False, "error": exc.code, "message": exc.message}, status_code=exc.status
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        first = exc.errors()[0] if exc.errors() else {}
+        where = ".".join(str(p) for p in first.get("loc", ())[1:])
+        message = (
+            f"Dato no válido en «{where}»: {first.get('msg', '')}"
+            if where
+            else "Petición no válida."
+        )
+        return JSONResponse(
+            {"ok": False, "error": "invalid_request", "message": message}, status_code=422
+        )
+
+    # ------------------------------------------------------------------ sistema
 
     @app.get("/healthz", tags=["sistema"])
-    def healthz(request: Request) -> JSONResponse:
+    def healthz(service: ServiceDep) -> JSONResponse:
         """Comprueba que el proceso responde y que la base de datos es legible."""
-        db: Database = request.app.state.db
         try:
-            with db.lock:
-                db.conn.execute("SELECT 1").fetchone()
-                version = schema_version(db.conn)
+            schema = service.ping()
         except sqlite3.Error:
             return JSONResponse({"ok": False, "database": "unavailable"}, status_code=503)
-        return JSONResponse({"ok": True, "database": "ok", "schema": version})
+        return JSONResponse({"ok": True, "database": "ok", "schema": schema})
 
     @app.get("/api/version", tags=["sistema"])
     def version() -> dict[str, str]:
         return {"name": "resqval", "version": __version__, "env": settings.env}
 
+    # ------------------------------------------------------------------ sesión
+
+    @app.post("/api/session", tags=["sesión"], responses=ERRORS)
+    def login(
+        body: LoginIn, request: Request, response: Response, service: ServiceDep
+    ) -> SessionOut:
+        _check_origin(request)
+        operator = find_operator(operators, body.token.strip())
+        if operator is None:
+            raise invalid_credentials()
+        session = secrets.token_urlsafe(32)
+        service.create_session(operator, session, settings.session_hours)
+        response.set_cookie(
+            COOKIE_NAME,
+            session,
+            max_age=settings.session_hours * 3600,
+            httponly=True,
+            secure=secure_cookie,
+            samesite="strict",
+            path="/",
+        )
+        log.info("Sesión iniciada: %s", operator.name)
+        return SessionOut(operator_id=operator.id, name=operator.name, role=operator.role)
+
+    @app.get("/api/session", tags=["sesión"], responses=ERRORS)
+    def session(operator: OperatorDep) -> SessionOut:
+        return SessionOut(operator_id=operator.id, name=operator.name, role=operator.role)
+
+    @app.delete("/api/session", tags=["sesión"], status_code=204)
+    def logout(request: Request, service: ServiceDep) -> Response:
+        _check_origin(request)
+        token = request.cookies.get(COOKIE_NAME)
+        if token:
+            service.delete_session(token)
+        response = Response(status_code=204)
+        response.delete_cookie(COOKIE_NAME, path="/", secure=secure_cookie, samesite="strict")
+        return response
+
+    # ------------------------------------------------------------------ operación
+
+    @app.get("/api/state", tags=["operación"], responses=ERRORS)
+    def state(_: OperatorDep, service: ServiceDep) -> StateOut:
+        return service.snapshot()
+
+    @app.post("/api/commands", tags=["operación"], responses={**ERRORS, 422: {"model": ErrorOut}})
+    def command(cmd: Command, operator: OperatorDep, service: ServiceDep) -> CommandResult:
+        return service.execute(cmd, operator)
+
+    @app.post("/api/triage", tags=["operación"], responses=ERRORS)
+    def triage_preview(body: TriageIn, _: OperatorDep, service: ServiceDep) -> TriagePreview:
+        """Propuesta del triaje para un texto, sin crear nada (vista previa en la sala)."""
+        return service.preview_triage(body.text)
+
+    @app.get("/api/incidents/{incident_id}/candidates", tags=["operación"], responses=ERRORS)
+    def candidates(incident_id: int, _: OperatorDep, service: ServiceDep) -> list[CandidateOut]:
+        return service.candidates(incident_id)
+
+    @app.get("/api/stream", tags=["operación"], responses=ERRORS)
+    async def stream(request: Request, _: OperatorDep, service: ServiceDep) -> StreamingResponse:
+        """SSE: emite `revision` cada vez que cambia el estado; la sala recarga /api/state."""
+        token = request.cookies.get(COOKIE_NAME)
+
+        async def events() -> AsyncIterator[str]:
+            sent = -1
+            idle = 0.0
+            checked = 0.0
+            yield "retry: 2000\n\n"
+            while not await request.is_disconnected():
+                if service.revision != sent:
+                    sent = service.revision
+                    idle = 0.0
+                    yield f"event: revision\ndata: {sent}\n\n"
+                elif idle >= STREAM_KEEPALIVE_SECONDS:
+                    idle = 0.0
+                    yield ": keepalive\n\n"
+                if token and checked >= 30:
+                    checked = 0.0
+                    valid = await run_in_threadpool(service.session_operator_id, token)
+                    if valid is None:
+                        yield "event: logout\ndata: expired\n\n"
+                        return
+                await asyncio.sleep(STREAM_POLL_SECONDS)
+                idle += STREAM_POLL_SECONDS
+                checked += STREAM_POLL_SECONDS
+
+        return StreamingResponse(
+            events(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.api_route(
+        "/api/{rest:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        include_in_schema=False,
+    )
+    def api_not_found(rest: str) -> JSONResponse:
+        return JSONResponse(
+            {"ok": False, "error": "not_found", "message": f"Ruta /api/{rest} desconocida."},
+            status_code=404,
+        )
+
     _mount_frontend(app, settings.static_dir)
     return app
+
+
+async def _maintenance_loop(service: Service) -> None:
+    """Caduca ofertas y propuestas vencidas aunque nadie envíe comandos."""
+    while True:
+        await asyncio.sleep(MAINTENANCE_SECONDS)
+        try:
+            await run_in_threadpool(service.maintain)
+        except Exception:  # noqa: BLE001 — el bucle no debe morir por un fallo puntual
+            log.exception("Fallo en el mantenimiento periódico")
+
+
+def _authenticate(request: Request, service: Service, operators: list[Operator]) -> Operator | None:
+    header = request.headers.get("authorization", "")
+    if header.lower().startswith("bearer "):
+        return find_operator(operators, header[7:].strip())
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return None
+    operator_id = service.session_operator_id(token)
+    return next((op for op in operators if op.id == operator_id), None)
+
+
+def _check_origin(request: Request) -> None:
+    """Defensa CSRF: si el navegador declara Origin, debe ser el mismo host."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    if urlsplit(origin).netloc != host:
+        raise DomainError("bad_origin", "Origen de la petición no permitido.", 403)
 
 
 def _mount_frontend(app: FastAPI, static_dir: Path | None) -> None:

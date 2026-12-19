@@ -10,24 +10,29 @@ Cada fase termina con algo que funciona y tiene un criterio de «hecho» comprob
 
 **Hecho cuando:** la CI está en verde y `docker run` sirve la sala y `/healthz`.
 
-## Fase 1 — Núcleo usable en local
+## Fase 1 — Núcleo usable en local ✅
 
-Llevar al nuevo diseño las reglas del núcleo operativo del prototipo, con tablas normalizadas:
+Entregado y verificado en navegador (alta, triaje, ofertas, ETA, llegada, aprobación grave, cierre, conflicto entre dos operadores, reinicio del servidor y caída/reconexión):
 
-- **Modelo:** `zones`, `actors` (personal: roles, zona, disponibilidad, canal), `incidents` (texto, zona, prioridad, necesidades por rol, estado), `assignments` (oferta → aceptada → en camino → en el lugar → completada / rechazada / caducada), `approvals` (acciones graves con hash de contenido), `events` (auditoría) y `deliveries` (outbox).
+- **Modelo:** `zones`, `actors` (personal: roles, zona, disponibilidad, canal), `incidents` (texto, zona, prioridad, necesidades por rol, estado), `assignments` (oferta → aceptada → en camino → en el lugar → completada / rechazada / caducada), `approvals` (acciones graves con caducidad), `events` (auditoría) y `commands` (idempotencia). La tabla `deliveries` (outbox de mensajes) llega con Telegram en la fase 2.
 - **Invariantes:**
   - Una persona no tiene dos asignaciones activas.
   - Una oferta reserva capacidad.
   - Aceptar, dar ETA, llegar y terminar son hechos distintos.
-  - Evacuar, parar el espectáculo o pedir ayuda externa exige aprobación humana sobre el contenido vigente.
+  - Evacuar, parar el espectáculo, pedir ayuda externa o cerrar una zona exige la aprobación de un operador con rol director; si nadie decide, caduca.
   - Una rectificación confirmada reduce la demanda sin retirar de golpe al equipo activo.
 - **API:** `POST /api/commands` (idempotente por `command_id`, con `expected_version`), `GET /api/state`, `GET /api/stream` (SSE).
-- **Acceso:** login de operador (token, luego un usuario por operador) con cookie HttpOnly.
+- **Acceso:** un token por operador (rol operador o director) que se canjea por una cookie de sesión HttpOnly; en la base de datos solo se guarda su hash.
 - **Triaje:** reglas sencillas por palabras clave para el tipo, la gravedad y el rol necesario. Lo reescribimos simplificado.
 - **Sala:** cola de incidentes por prioridad, detalle, personal, asignaciones y aprobaciones, con actualización en vivo y manejo del conflicto 409.
-- **Tipos compartidos:** generar los tipos TS desde `/openapi.json` (elegir un generador compatible con TypeScript 7).
+- **Tipos compartidos:** tipos TS generados desde `/openapi.json` (`npm run gen:api`, `openapi-typescript` vía npx); la CI comprueba que están al día.
 
-**Hecho cuando:** un operador gestiona 3 incidentes simultáneos solo desde la sala, y reiniciar el servidor conserva todo el estado.
+**Hecho cuando:** un operador gestiona 3 incidentes simultáneos solo desde la sala, y reiniciar el servidor conserva todo el estado. ✅
+
+Pendiente detectado, para fases siguientes:
+- Usuarios de operador en base de datos (alta/baja sin reiniciar) en lugar de variables de entorno.
+- Editor del recinto desde la sala (hoy las zonas vienen de un JSON).
+- Purga/archivo de eventos antiguos y exportación del informe del evento.
 
 ## Fase 2 — Telegram
 

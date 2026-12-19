@@ -1,51 +1,108 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchHealth, fetchVersion } from './lib/api'
-
-function StatusDot({ state }: { state: 'ok' | 'down' | 'loading' }) {
-  const color = { ok: 'bg-emerald-500', down: 'bg-red-500', loading: 'bg-amber-400' }[state]
-  return <span className={`inline-block size-2.5 rounded-full ${color}`} aria-hidden />
-}
+import { useEffect, useMemo, useState } from 'react'
+import type { Session } from './api/types'
+import { ApprovalsPanel } from './components/ApprovalsPanel'
+import { type Sala, SalaContext } from './components/context'
+import { EventLog } from './components/EventLog'
+import { Header } from './components/Header'
+import { IncidentDetail } from './components/IncidentDetail'
+import { IncidentQueue } from './components/IncidentQueue'
+import { Login } from './components/Login'
+import { NewIncidentDialog } from './components/NewIncidentDialog'
+import { StaffPanel } from './components/StaffPanel'
+import { Button } from './components/ui'
+import { SESSION_KEY, useClock, useLiveState } from './hooks/live'
+import { api, ApiError } from './lib/api'
 
 export default function App() {
-  const health = useQuery({ queryKey: ['healthz'], queryFn: fetchHealth, refetchInterval: 10_000 })
-  const version = useQuery({ queryKey: ['version'], queryFn: fetchVersion })
+  const session = useQuery({
+    queryKey: SESSION_KEY,
+    queryFn: async (): Promise<Session | null> => {
+      try {
+        return await api.session()
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return null
+        throw error
+      }
+    },
+    retry: false,
+  })
 
-  const state = health.isPending ? 'loading' : health.data?.ok ? 'ok' : 'down'
-  const label = { ok: 'Conectado', down: 'Sin conexión con el servidor', loading: 'Conectando…' }[state]
+  if (session.isPending) return <Splash text="Cargando…" />
+  if (session.isError && session.data === undefined) {
+    return <Splash text="No se puede conectar con el servidor." retry={() => session.refetch()} />
+  }
+  if (!session.data) return <Login />
+  return <Room session={session.data} />
+}
+
+function Splash({ text, retry }: { text: string; retry?: () => void }) {
+  return (
+    <main className="flex min-h-full flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300">
+      <p>{text}</p>
+      {retry ? <Button onClick={retry}>Reintentar</Button> : null}
+    </main>
+  )
+}
+
+function Room({ session }: { session: Session }) {
+  const live = useLiveState()
+  const clock = useClock()
+  const [selected, setSelected] = useState<number | null>(null)
+  const [creating, setCreating] = useState(false)
+  const state = live.data
+
+  // Atajo: N abre un aviso nuevo (fuera de campos de texto).
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement
+      if (target.closest('input, textarea, select, dialog')) return
+      if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault()
+        setCreating(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const sala = useMemo<Sala | null>(() => {
+    if (!state) return null
+    const names = new Map(state.zones.map((z) => [z.id, z.name]))
+    return {
+      state,
+      session,
+      now: clock + state.clock_offset,
+      zoneName: (id) => (id ? (names.get(id) ?? id) : '—'),
+      select: setSelected,
+    }
+  }, [state, session, clock])
+
+  if (!sala) {
+    return live.isError ? (
+      <Splash text="No se pudo cargar el estado." retry={() => live.refetch()} />
+    ) : (
+      <Splash text="Cargando la sala…" />
+    )
+  }
+
+  const incident = sala.state.incidents.find((i) => i.id === selected) ?? null
 
   return (
-    <div className="flex min-h-full flex-col bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between border-b border-slate-800 px-6 py-3">
-        <div className="flex items-center gap-3">
-          <img src="/favicon.svg" alt="" className="size-7" />
-          <h1 className="text-lg font-semibold tracking-tight">ResQval</h1>
-          <span className="text-sm text-slate-400">Sala de mando</span>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-300" role="status">
-          <StatusDot state={state} />
-          {label}
-        </div>
-      </header>
-
-      <main className="flex flex-1 items-center justify-center p-6">
-        <section className="max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6">
-          <h2 className="mb-2 text-base font-semibold">Fase 0: esqueleto en marcha</h2>
-          <p className="text-sm text-slate-400">
-            La sala ya se sirve desde el backend y comprueba su estado. Los paneles de incidentes,
-            personal y asignaciones llegan en la fase 1.
-          </p>
-          <dl className="mt-4 grid grid-cols-2 gap-y-1 text-sm">
-            <dt className="text-slate-400">Versión</dt>
-            <dd>{version.data?.version ?? '—'}</dd>
-            <dt className="text-slate-400">Entorno</dt>
-            <dd>{version.data?.env ?? '—'}</dd>
-            <dt className="text-slate-400">Base de datos</dt>
-            <dd>
-              {health.data ? `${health.data.database} (esquema ${health.data.schema ?? '?'})` : '—'}
-            </dd>
-          </dl>
-        </section>
-      </main>
-    </div>
+    <SalaContext.Provider value={sala}>
+      <div className="flex h-full flex-col bg-slate-950 text-slate-100">
+        <Header connection={live.connection} />
+        <main className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-3 lg:grid-cols-[minmax(320px,26rem)_1fr_minmax(300px,24rem)] lg:overflow-hidden">
+          <IncidentQueue selected={selected} onNew={() => setCreating(true)} />
+          <IncidentDetail incident={incident} />
+          <div className="grid min-h-0 grid-rows-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3">
+            <StaffPanel />
+            <ApprovalsPanel />
+            <EventLog />
+          </div>
+        </main>
+      </div>
+      <NewIncidentDialog open={creating} onClose={() => setCreating(false)} />
+    </SalaContext.Provider>
   )
 }

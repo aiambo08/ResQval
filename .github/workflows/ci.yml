@@ -49,16 +49,33 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  contract:
+    name: Tipos de la API al día
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: uv python install 3.13
+      - run: uv sync --frozen
+        working-directory: backend
+      - run: npm run gen:api
+        working-directory: frontend
+      - name: El esquema y los tipos versionados coinciden con el backend
+        run: git diff --exit-code -- frontend/openapi.json frontend/src/api/schema.d.ts
+
   docker:
     name: Imagen Docker + healthcheck
     runs-on: ubuntu-latest
-    needs: [backend, frontend]
+    needs: [backend, frontend, contract]
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t resqval:ci .
       - name: Arrancar y comprobar /healthz y la sala
         run: |
-          docker run -d --name resqval -p 8000:8000 resqval:ci
+          docker run -d --name resqval -p 8000:8000 -e RESQVAL_OPERATOR_TOKEN=solo-para-la-ci-123 resqval:ci
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8000/healthz && break
             sleep 1

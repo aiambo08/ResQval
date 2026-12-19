@@ -16,13 +16,20 @@ backend/                  Python 3.13 · FastAPI · SQLite
     config.py             configuración tipada (RESQVAL_*, PORT)
     db.py                 conexión SQLite (WAL) y migraciones numeradas
     migrations/NNNN_*.sql esquema versionado
-    api/app.py            rutas, /healthz y servicio de la sala (SPA)
-    domain/               (fase 1) reglas puras: incidentes, asignaciones, aprobaciones
-    store/                (fase 1) repositorios sobre SQLite
+    domain.py             vocabulario y máquina de estados de las asignaciones
+    triage.py             triaje por reglas (categoría, gravedad, necesidades, zona)
+    festival.py           recinto y zonas (JSON; hay uno de ejemplo en data/)
+    auth.py               operadores, roles y sesiones
+    commands.py           comandos de escritura (pydantic, discriminados por `type`)
+    service.py            única autoridad: aplica cada comando en una transacción
+    schemas.py            modelos de lectura (estado de la sala)
+    api/app.py            rutas, /healthz, SSE y servicio de la sala (SPA)
     channels/             (fase 2) telegram.py, fake.py; (fase 4) voz opcional
-    worker.py             (fase 1-2) outbox: entregas con reintentos
+    worker.py             (fase 2) outbox: entregas con reintentos
 frontend/                 React · Vite · TypeScript · TanStack Query · Tailwind
-  src/lib/api.ts          cliente de la API (mismo origen, cookie de sesión)
+  src/api/                tipos generados desde el OpenAPI del backend
+  src/hooks/live.ts       estado en vivo (SSE → recarga) y envío de comandos
+  src/components/         cola, detalle, personal, decisiones graves, registro
 Dockerfile                multi-etapa: build de Node → imagen Python que sirve todo
 railway.toml              1 servicio, healthcheck /healthz, volumen en /data
 ```
@@ -51,3 +58,5 @@ Telegram ──webhook──► POST /api/telegram/webhook ──► comando ─
 | Voz | Fuera del núcleo. Escalado a llamada manual; adaptador opcional | Ninguna telefonía real es gratuita de forma sostenida |
 | Concurrencia | `command_id` idempotente + `expected_version` (409 si es antigua) | Dos operadores no se pisan y los reintentos no duplican efectos |
 | Hosting | Railway: 1 réplica + volumen | SQLite admite un único escritor |
+| Caducidades | Bucle de mantenimiento cada 2 s en el propio proceso (y antes de cada comando) | Ofertas y aprobaciones caducan aunque nadie toque la sala; sin cron externo |
+| Acceso | Token por operador → cookie HttpOnly `SameSite=strict`; Bearer para scripts; comprobación de `Origin` | Sin cuentas que gestionar todavía; la base de datos solo guarda hashes |

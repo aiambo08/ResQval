@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'vitest'
+import type { Actor, Assignment, Incident } from '../api/types'
+import {
+  actorState,
+  compareIncidents,
+  formatAgo,
+  formatCountdown,
+  incidentPhase,
+} from './derive'
+
+function incident(over: Partial<Incident> = {}): Incident {
+  return {
+    id: 1,
+    text: 'aviso',
+    zone_id: null,
+    location_detail: '',
+    category: 'sanitaria',
+    severity: 2,
+    life_threat: false,
+    needs: { sanitario: 1 },
+    coverage: {},
+    uncovered: 0,
+    triage: null,
+    status: 'open',
+    close_reason: null,
+    duplicate_of: null,
+    reporter: '',
+    source: 'sala',
+    version: 1,
+    created_at: 1000,
+    updated_at: 1000,
+    closed_at: null,
+    ...over,
+  }
+}
+
+function assignment(over: Partial<Assignment> = {}): Assignment {
+  return {
+    id: 1,
+    incident_id: 1,
+    actor_id: 1,
+    actor_name: 'Marta',
+    role: 'sanitario',
+    status: 'offered',
+    eta_minutes: null,
+    offered_at: 1000,
+    expires_at: 1180,
+    accepted_at: null,
+    en_route_at: null,
+    on_scene_at: null,
+    ended_at: null,
+    end_reason: '',
+    version: 1,
+    ...over,
+  }
+}
+
+describe('compareIncidents', () => {
+  it('ordena riesgo vital, gravedad, sin cubrir y antigüedad; cerrados al final', () => {
+    const list = [
+      incident({ id: 1, severity: 2, created_at: 1 }),
+      incident({ id: 2, status: 'closed', severity: 4, closed_at: 50 }),
+      incident({ id: 3, severity: 3 }),
+      incident({ id: 4, severity: 3, life_threat: true }),
+      incident({ id: 5, severity: 2, uncovered: 1, created_at: 5 }),
+    ]
+    expect(list.sort(compareIncidents).map((i) => i.id)).toEqual([4, 3, 5, 1, 2])
+  })
+})
+
+describe('incidentPhase', () => {
+  it('distingue sin cubrir, pendiente, en camino y en el lugar', () => {
+    expect(incidentPhase(incident({ uncovered: 1 }), [])).toBe('uncovered')
+    expect(incidentPhase(incident(), [assignment()])).toBe('pending')
+    expect(incidentPhase(incident(), [assignment({ status: 'en_route' })])).toBe('en_route')
+    expect(incidentPhase(incident(), [assignment({ status: 'on_scene' })])).toBe('on_scene')
+    expect(incidentPhase(incident({ status: 'closed' }), [])).toBe('closed')
+  })
+})
+
+describe('actorState', () => {
+  const actor: Actor = {
+    id: 1,
+    name: 'Marta',
+    roles: ['sanitario'],
+    zone_id: null,
+    phone: null,
+    available: true,
+    active_assignment_id: null,
+    version: 1,
+  }
+  it('libre, con oferta, ocupada o no disponible', () => {
+    expect(actorState(actor, [])).toBe('free')
+    expect(actorState({ ...actor, available: false }, [])).toBe('unavailable')
+    expect(actorState({ ...actor, active_assignment_id: 1 }, [assignment()])).toBe('offered')
+    expect(
+      actorState({ ...actor, active_assignment_id: 1 }, [assignment({ status: 'accepted' })]),
+    ).toBe('busy')
+  })
+})
+
+describe('formatos de tiempo', () => {
+  it('formatAgo', () => {
+    expect(formatAgo(1000, 1030)).toBe('ahora')
+    expect(formatAgo(1000, 1000 + 5 * 60)).toBe('hace 5 min')
+    expect(formatAgo(1000, 1000 + 65 * 60)).toBe('hace 1 h 5 min')
+  })
+  it('formatCountdown', () => {
+    expect(formatCountdown(1065, 1000)).toBe('1:05')
+    expect(formatCountdown(900, 1000)).toBe('0:00')
+  })
+})

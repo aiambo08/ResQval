@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,8 +27,15 @@ class Settings(BaseSettings):
     # Carpeta con el build del frontend (frontend/dist). Si no existe, solo se sirve la API.
     static_dir: Path | None = None
 
-    # Credencial de operador. Obligatoria fuera de desarrollo (se aplica en la fase 1).
+    # Recinto: JSON con las zonas. Vacío = festival de ejemplo incluido en el paquete.
+    festival_path: Path | None = None
+
+    # Operadores de la sala: "Nombre:rol:token" separados por ";" (rol: operador | director).
+    # Atajo: RESQVAL_OPERATOR_TOKEN crea un único operador «Operador» con rol director.
+    # En desarrollo, sin ninguno, se genera un token temporal y se muestra en el log.
+    operators: str = ""
     operator_token: str = ""
+    session_hours: int = 12
 
     # Telegram (fase 2).
     telegram_bot_token: str = ""
@@ -36,6 +43,12 @@ class Settings(BaseSettings):
 
     # Entorno: "development" o "production".
     env: str = "development"
+
+    @field_validator("festival_path", "static_dir", mode="before")
+    @classmethod
+    def empty_is_none(cls, value: object) -> object:
+        """Una variable vacía (como en .env.example) significa «sin valor», no «carpeta actual»."""
+        return None if isinstance(value, str) and not value.strip() else value
 
 
 @lru_cache

@@ -16,3 +16,10 @@ def test_prefixed_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(_env_file=None)
     assert str(settings.db_path).replace("\\", "/") == "/data/x.sqlite"
     assert settings.env == "production"
+
+
+def test_empty_paths_mean_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RESQVAL_FESTIVAL_PATH", "")
+    monkeypatch.setenv("RESQVAL_STATIC_DIR", "  ")
+    settings = Settings(_env_file=None)
+    assert settings.festival_path is None and settings.static_dir is None

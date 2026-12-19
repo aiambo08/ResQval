@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "gen:api": "cd ../backend && uv run python -m resqval.openapi > ../frontend/openapi.json && cd ../frontend && npx -y openapi-typescript@7 openapi.json -o src/api/schema.d.ts --default-non-nullable false"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.9",
