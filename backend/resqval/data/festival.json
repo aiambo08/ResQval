@@ -1,0 +1,18 @@
+{
+  "name": "Festival de ejemplo",
+  "zones": [
+    { "id": "escenario_1", "name": "Escenario principal", "kind": "escenario", "aliases": ["escenario 1", "main stage", "frente del escenario", "foso"] },
+    { "id": "escenario_2", "name": "Escenario 2", "kind": "escenario", "aliases": ["segundo escenario", "carpa"] },
+    { "id": "pista", "name": "Pista general", "kind": "publico", "aliases": ["explanada", "centro"] },
+    { "id": "puerta_norte", "name": "Puerta norte", "kind": "acceso", "aliases": ["puerta a", "entrada norte"] },
+    { "id": "puerta_principal", "name": "Puerta principal", "kind": "acceso", "aliases": ["puerta b", "entrada principal", "taquillas"] },
+    { "id": "puerta_sur", "name": "Puerta sur", "kind": "acceso", "aliases": ["puerta c", "entrada sur"] },
+    { "id": "restauracion", "name": "Zona de restauración", "kind": "servicios", "aliases": ["food trucks", "foodtrucks", "comida", "barras"] },
+    { "id": "banos", "name": "Baños", "kind": "servicios", "aliases": ["aseos", "wc", "lavabos"] },
+    { "id": "vip", "name": "Zona VIP", "kind": "publico", "aliases": [] },
+    { "id": "pmr", "name": "Plataforma PMR", "kind": "publico", "aliases": ["silla de ruedas", "movilidad reducida"] },
+    { "id": "puesto_medico", "name": "Puesto médico", "kind": "servicios", "aliases": ["enfermeria"] },
+    { "id": "backstage", "name": "Backstage", "kind": "interno", "aliases": ["camerinos"] },
+    { "id": "parking", "name": "Parking", "kind": "exterior", "aliases": ["aparcamiento"] }
+  ]
+}

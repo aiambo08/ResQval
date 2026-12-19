@@ -190,7 +190,7 @@ export interface components {
         };
         /**
          * ApprovalKind
-         * @description Acciones graves: nunca se ejecutan sin una decisi�n humana con rol de direcci�n.
+         * @description Acciones graves: nunca se ejecutan sin una decisión humana con rol de dirección.
          * @enum {string}
          */
         ApprovalKind: "evacuate" | "stop_show" | "request_external" | "close_zone";

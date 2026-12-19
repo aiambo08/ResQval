@@ -109,7 +109,7 @@
         "type": "object"
       },
       "ApprovalKind": {
-        "description": "Acciones graves: nunca se ejecutan sin una decisi髇 humana con rol de direcci髇.",
+        "description": "Acciones graves: nunca se ejecutan sin una decisi贸n humana con rol de direcci贸n.",
         "enum": [
           "evacuate",
           "stop_show",
@@ -1876,7 +1876,7 @@
         },
         "summary": "Command",
         "tags": [
-          "operaci髇"
+          "operaci贸n"
         ]
       }
     },
@@ -1952,7 +1952,7 @@
         },
         "summary": "Candidates",
         "tags": [
-          "operaci髇"
+          "operaci贸n"
         ]
       }
     },
@@ -1966,7 +1966,7 @@
         },
         "summary": "Logout",
         "tags": [
-          "sesi髇"
+          "sesi贸n"
         ]
       },
       "get": {
@@ -2015,7 +2015,7 @@
         },
         "summary": "Session",
         "tags": [
-          "sesi髇"
+          "sesi贸n"
         ]
       },
       "post": {
@@ -2084,7 +2084,7 @@
         },
         "summary": "Login",
         "tags": [
-          "sesi髇"
+          "sesi贸n"
         ]
       }
     },
@@ -2135,7 +2135,7 @@
         },
         "summary": "State",
         "tags": [
-          "operaci髇"
+          "operaci贸n"
         ]
       }
     },
@@ -2185,7 +2185,7 @@
         },
         "summary": "Stream",
         "tags": [
-          "operaci髇"
+          "operaci贸n"
         ]
       }
     },
@@ -2257,7 +2257,7 @@
         },
         "summary": "Triage Preview",
         "tags": [
-          "operaci髇"
+          "operaci贸n"
         ]
       }
     },

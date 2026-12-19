@@ -3,8 +3,9 @@
 .env.*
 !.env.example
 
-# Datos
-data/
+# Datos (solo las bases de datos locales; resqval/data/ es código: el recinto de ejemplo)
+/data/
+backend/data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
