@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { Actor, Role } from '../api/types'
 import { useCommand } from '../hooks/live'
-import { ACTOR_STATE_LABEL, type ActorState, actorState } from '../lib/derive'
+import { ACTOR_STATE_LABEL, type ActorState, actorState, formatDateTime, inviteLink } from '../lib/derive'
 import { ROLE_LABEL, ROLES } from '../lib/labels'
 import { useSala } from './context'
 import { Badge, Button, Empty, Field, inputClass, Modal, Panel } from './ui'
@@ -80,6 +80,15 @@ export function StaffPanel() {
                       {actor.name}
                     </button>
                     <Badge className={STATE_STYLE[status]}>{ACTOR_STATE_LABEL[status]}</Badge>
+                    {actor.telegram_linked ? (
+                      <span className="text-xs text-sky-300" title="Recibe las tareas por Telegram">
+                        Telegram
+                      </span>
+                    ) : actor.invite_code ? (
+                      <span className="text-xs text-slate-500" title="Invitación enviada, sin usar">
+                        invitado
+                      </span>
+                    ) : null}
                   </div>
                   <div className="truncate text-xs text-slate-400">
                     {actor.roles.map((r) => ROLE_LABEL[r]).join(', ')}
@@ -201,6 +210,84 @@ function ActorForm({ actor, onClose }: { actor: Actor | 'new'; onClose: () => vo
           )}
         </Field>
       </div>
+      {existing ? <TelegramSection actorId={existing.id} /> : null}
     </Modal>
+  )
+}
+
+/** Vinculación con Telegram. Lee la persona del estado vivo: cambia mientras el diálogo está abierto. */
+function TelegramSection({ actorId }: { actorId: number }) {
+  const { state, now } = useSala()
+  const { send, pending } = useCommand()
+  const [copied, setCopied] = useState(false)
+  const actor = state.actors.find((a) => a.id === actorId)
+  if (!actor) return null
+  const telegram = state.telegram
+  const link = actor.invite_code ? inviteLink(telegram.bot_username, actor.invite_code) : null
+
+  async function invite() {
+    setCopied(false)
+    await send({ type: 'invite_actor', actor_id: actorId })
+  }
+
+  async function unlink() {
+    await send({ type: 'unlink_telegram', actor_id: actorId }, 'Telegram desvinculado')
+  }
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <section className="space-y-2 rounded-md border border-slate-800 bg-slate-950/50 p-3">
+      <h3 className="text-xs font-semibold text-slate-300">Telegram</h3>
+      {!telegram.enabled ? (
+        <p className="text-xs text-slate-500">
+          El bot no está activado (falta RESQVAL_TELEGRAM_BOT_TOKEN). Las tareas se avisan a mano.
+        </p>
+      ) : actor.telegram_linked ? (
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-sky-300">Vinculado: recibe las tareas con botones.</span>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={unlink}>
+            Desvincular
+          </Button>
+        </div>
+      ) : actor.invite_code ? (
+        <div className="space-y-1.5 text-sm">
+          <p className="text-xs text-slate-400">
+            Comparte este enlace con {actor.name}; al abrirlo y pulsar «Iniciar» queda vinculado.
+            {actor.invite_expires_at ? ` Caduca: ${formatDateTime(actor.invite_expires_at, now)}.` : ''}
+          </p>
+          {link ? (
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded bg-slate-900 px-2 py-1 text-xs">{link}</code>
+              <Button size="sm" onClick={() => copy(link)}>
+                {copied ? 'Copiado' : 'Copiar'}
+              </Button>
+            </div>
+          ) : (
+            <p className="text-xs">
+              Bot sin conectar todavía. En el chat del bot, enviar:{' '}
+              <code className="rounded bg-slate-900 px-1.5 py-0.5">/start {actor.invite_code}</code>
+            </p>
+          )}
+          <Button size="sm" variant="ghost" disabled={pending} onClick={invite}>
+            Generar otro código
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className="text-slate-400">Sin vincular: las tareas se le avisan a mano.</span>
+          <Button size="sm" variant="primary" disabled={pending} onClick={invite}>
+            Invitar por Telegram
+          </Button>
+        </div>
+      )}
+    </section>
   )
 }

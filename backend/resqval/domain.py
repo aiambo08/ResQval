@@ -165,3 +165,12 @@ class OperatorRole(StrEnum):
 DEFAULT_OFFER_TTL_SECONDS = 180
 DEFAULT_APPROVAL_TTL_SECONDS = 600
 LIFE_THREAT_APPROVAL_TTL_SECONDS = 180
+
+# Telegram: el personal responde con un botón, así que el plazo es más corto y hay recordatorio
+# a mitad de plazo. Sin respuesta (o con «No puedo») se ofrece a la siguiente persona.
+TELEGRAM_OFFER_TTL_SECONDS = 90
+INVITE_TTL_SECONDS = 48 * 3600
+# Un ciudadano que vuelve a escribir en este plazo amplía su último aviso abierto.
+CITIZEN_FOLLOWUP_SECONDS = 10 * 60
+# Límite de avisos nuevos por chat de ciudadano y hora (contra el abuso).
+CITIZEN_MAX_REPORTS_PER_HOUR = 5

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from functools import lru_cache
 from pathlib import Path
 
@@ -37,9 +39,12 @@ class Settings(BaseSettings):
     operator_token: str = ""
     session_hours: int = 12
 
-    # Telegram (fase 2).
+    # Telegram. Sin token, el bot está desactivado y la sala funciona igual (modo manual).
     telegram_bot_token: str = ""
-    telegram_webhook_secret: str = ""
+
+    # URL pública del servicio (https://…). Con ella, Telegram entrega por webhook;
+    # sin ella (desarrollo local), el backend consulta a Telegram por long polling.
+    public_url: str = ""
 
     # Entorno: "development" o "production".
     env: str = "development"
@@ -49,6 +54,26 @@ class Settings(BaseSettings):
     def empty_is_none(cls, value: object) -> object:
         """Una variable vacía (como en .env.example) significa «sin valor», no «carpeta actual»."""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("public_url")
+    @classmethod
+    def clean_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and not value.startswith("https://"):
+            raise ValueError("RESQVAL_PUBLIC_URL debe empezar por https:// (lo exige Telegram).")
+        return value
+
+    @property
+    def telegram_enabled(self) -> bool:
+        return bool(self.telegram_bot_token.strip())
+
+    @property
+    def telegram_webhook_secret(self) -> str:
+        """Secreto del webhook, derivado del token del bot (una variable menos que gestionar)."""
+        digest = hmac.new(
+            self.telegram_bot_token.encode(), b"resqval-telegram-webhook", hashlib.sha256
+        )
+        return digest.hexdigest()
 
 
 @lru_cache

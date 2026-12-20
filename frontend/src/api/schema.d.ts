@@ -163,12 +163,18 @@ export interface components {
             available: boolean;
             /** Id */
             id: number;
+            /** Invite Code */
+            invite_code: string | null;
+            /** Invite Expires At */
+            invite_expires_at: number | null;
             /** Name */
             name: string;
             /** Phone */
             phone: string | null;
             /** Roles */
             roles: components["schemas"]["Role"][];
+            /** Telegram Linked */
+            telegram_linked: boolean;
             /** Version */
             version: number;
             /** Zone Id */
@@ -239,6 +245,12 @@ export interface components {
             actor_id: number;
             /** Actor Name */
             actor_name: string;
+            /** Auto */
+            auto: boolean;
+            /** Channel */
+            channel: string | null;
+            /** Delivery */
+            delivery: ("pending" | "sent" | "failed") | null;
             /** En Route At */
             en_route_at: number | null;
             /** End Reason */
@@ -257,6 +269,8 @@ export interface components {
             offered_at: number;
             /** On Scene At */
             on_scene_at: number | null;
+            /** Reminded At */
+            reminded_at: number | null;
             role: components["schemas"]["Role"];
             status: components["schemas"]["AssignmentStatus"];
             /** Version */
@@ -339,6 +353,8 @@ export interface components {
         Coverage: {
             /** Committed */
             committed: number;
+            /** Done */
+            done: number;
             /** Needed */
             needed: number;
             /** Offered */
@@ -469,16 +485,22 @@ export interface components {
             duplicate_of: number | null;
             /** Id */
             id: number;
+            /** Latitude */
+            latitude: number | null;
             /** Life Threat */
             life_threat: boolean;
             /** Location Detail */
             location_detail: string;
+            /** Longitude */
+            longitude: number | null;
             /** Needs */
             needs: {
                 [key: string]: number;
             };
             /** Reporter */
             reporter: string;
+            /** Reporter On Telegram */
+            reporter_on_telegram: boolean;
             /** Severity */
             severity: number;
             /** Source */
@@ -497,6 +519,21 @@ export interface components {
             /** Zone Id */
             zone_id: string | null;
         };
+        /**
+         * InviteActor
+         * @description Genera (o renueva) el código de invitación para vincular a la persona con Telegram.
+         */
+        InviteActor: {
+            /** Actor Id */
+            actor_id: number;
+            /** Command Id */
+            command_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "invite_actor";
+        };
         /** LoginIn */
         LoginIn: {
             /** Token */
@@ -511,11 +548,8 @@ export interface components {
             /** Incident Id */
             incident_id: number;
             role: components["schemas"]["Role"];
-            /**
-             * Ttl Seconds
-             * @default 180
-             */
-            ttl_seconds?: number;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -594,8 +628,28 @@ export interface components {
             revision: number;
             /** Server Time */
             server_time: number;
+            telegram: components["schemas"]["TelegramOut"];
             /** Zones */
             zones: components["schemas"]["ZoneOut"][];
+        };
+        /** TelegramOut */
+        TelegramOut: {
+            /** Bot Username */
+            bot_username?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Error
+             * @default
+             */
+            error?: string;
+            /** Mode */
+            mode?: ("webhook" | "polling") | null;
+            /**
+             * Ok
+             * @default false
+             */
+            ok?: boolean;
         };
         /** TriageIn */
         TriageIn: {
@@ -631,6 +685,18 @@ export interface components {
             severity: number;
             /** Zone Id */
             zone_id: string | null;
+        };
+        /** UnlinkTelegram */
+        UnlinkTelegram: {
+            /** Actor Id */
+            actor_id: number;
+            /** Command Id */
+            command_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "unlink_telegram";
         };
         /** UpdateActor */
         UpdateActor: {
@@ -697,10 +763,14 @@ export interface components {
             expected_version: number;
             /** Incident Id */
             incident_id: number;
+            /** Latitude */
+            latitude?: number | null;
             /** Life Threat */
             life_threat?: boolean | null;
             /** Location Detail */
             location_detail?: string | null;
+            /** Longitude */
+            longitude?: number | null;
             /** Needs */
             needs?: {
                 [key: string]: number;
@@ -760,7 +830,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateIncident"] | components["schemas"]["UpdateIncident"] | components["schemas"]["AddNote"] | components["schemas"]["CloseIncident"] | components["schemas"]["ReopenIncident"] | components["schemas"]["CreateActor"] | components["schemas"]["UpdateActor"] | components["schemas"]["Offer"] | components["schemas"]["UpdateAssignment"] | components["schemas"]["ProposeApproval"] | components["schemas"]["DecideApproval"];
+                "application/json": components["schemas"]["CreateIncident"] | components["schemas"]["UpdateIncident"] | components["schemas"]["AddNote"] | components["schemas"]["CloseIncident"] | components["schemas"]["ReopenIncident"] | components["schemas"]["CreateActor"] | components["schemas"]["UpdateActor"] | components["schemas"]["InviteActor"] | components["schemas"]["UnlinkTelegram"] | components["schemas"]["Offer"] | components["schemas"]["UpdateAssignment"] | components["schemas"]["ProposeApproval"] | components["schemas"]["DecideApproval"];
             };
         };
         responses: {

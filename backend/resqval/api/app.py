@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
 import secrets
 import sqlite3
@@ -21,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 
 from resqval import __version__
 from resqval.auth import COOKIE_NAME, Operator, find_operator, invalid_credentials, parse_operators
+from resqval.bot import Bot
 from resqval.commands import Command, CommandResult
 from resqval.config import Settings, get_settings
 from resqval.domain import DomainError
@@ -31,10 +33,12 @@ from resqval.schemas import (
     LoginIn,
     SessionOut,
     StateOut,
+    TelegramOut,
     TriageIn,
     TriagePreview,
 )
 from resqval.service import Service
+from resqval.worker import WEBHOOK_PATH, TelegramRuntime
 
 log = logging.getLogger("resqval")
 
@@ -70,7 +74,8 @@ ServiceDep = Annotated[Service, Depends(service_dep)]
 OperatorDep = Annotated[Operator, Depends(operator_dep)]
 
 
-def create_app(settings: Settings | None = None, *, maintenance: bool = True) -> FastAPI:
+def create_app(settings: Settings | None = None, *, background: bool = True) -> FastAPI:
+    """`background=False` (tests, exportar el esquema): sin mantenimiento ni Telegram activo."""
     settings = settings or get_settings()
     operators = parse_operators(settings)
     secure_cookie = settings.env == "production"
@@ -78,11 +83,22 @@ def create_app(settings: Settings | None = None, *, maintenance: bool = True) ->
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         service = Service(settings.db_path, load_festival(settings.festival_path))
+        bot = Bot(service)
         app.state.service = service
-        task = asyncio.create_task(_maintenance_loop(service)) if maintenance else None
+        app.state.bot = bot
+        if settings.telegram_enabled:
+            mode = "webhook" if settings.public_url else "polling"
+            service.telegram = TelegramOut(enabled=True, mode=mode)
+        task = asyncio.create_task(_maintenance_loop(service)) if background else None
+        runtime = None
+        if background and settings.telegram_enabled:
+            runtime = TelegramRuntime(settings, service, bot)
+            runtime.start()
         try:
             yield
         finally:
+            if runtime:
+                await runtime.stop()
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -222,6 +238,34 @@ def create_app(settings: Settings | None = None, *, maintenance: bool = True) ->
             events(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    # ------------------------------------------------------------------ Telegram
+
+    @app.post(WEBHOOK_PATH, include_in_schema=False)
+    async def telegram_webhook(request: Request) -> JSONResponse:
+        """Updates de Telegram. Solo se aceptan con el secreto registrado en setWebhook."""
+        if not settings.telegram_enabled:
+            raise DomainError("not_found", "Telegram no está activado.", 404)
+        secret = request.headers.get("x-telegram-bot-api-secret-token", "")
+        if not hmac.compare_digest(secret.encode(), settings.telegram_webhook_secret.encode()):
+            raise DomainError("forbidden", "Secreto del webhook incorrecto.", 403)
+        try:
+            update = await request.json()
+        except ValueError:
+            return JSONResponse({})
+        if not isinstance(update, dict):
+            return JSONResponse({})
+        answer = await run_in_threadpool(request.app.state.bot.handle_safe, update)
+        if answer is None:
+            return JSONResponse({})
+        # Telegram admite responder al webhook con una llamada: ahorra una petición.
+        return JSONResponse(
+            {
+                "method": "answerCallbackQuery",
+                "callback_query_id": answer.callback_id,
+                "text": answer.text,
+            }
         )
 
     @app.api_route(

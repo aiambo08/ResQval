@@ -18,16 +18,47 @@ COOKIE_NAME = "resqval_session"
 MIN_TOKEN_LENGTH = 12
 
 
+SALA = "sala"
+STAFF = "personal"
+CITIZEN = "ciudadano"
+
+
 @dataclass(frozen=True)
 class Operator:
+    """Autor de un comando. En la sala, un operador; por Telegram, personal o ciudadano.
+
+    El servicio limita lo que puede hacer cada tipo: el personal solo responde a sus propias
+    tareas y un ciudadano solo amplía o ubica sus propios avisos.
+    """
+
     id: str
     name: str
     role: OperatorRole
-    token: str
+    token: str = ""
+    kind: str = SALA
+    actor_id: int | None = None
+    chat_id: int | None = None
 
     @property
     def is_director(self) -> bool:
-        return self.role == OperatorRole.director
+        return self.kind == SALA and self.role == OperatorRole.director
+
+
+def staff_operator(actor_id: int, name: str, chat_id: int) -> Operator:
+    return Operator(
+        f"tg-actor-{actor_id}",
+        f"{name} (Telegram)",
+        OperatorRole.operador,
+        "",
+        STAFF,
+        actor_id,
+        chat_id,
+    )
+
+
+def citizen_operator(chat_id: int, name: str) -> Operator:
+    label = f"{name} (ciudadano, Telegram)" if name else "Ciudadano (Telegram)"
+    return Operator(f"tg-chat-{chat_id}", label, OperatorRole.operador, "", CITIZEN, None, chat_id)
 
 
 def _slug(name: str) -> str:

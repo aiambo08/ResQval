@@ -88,5 +88,6 @@ export const CLOSE_LABEL: Record<CloseReason, string> = {
 export const ERROR_HINT: Record<string, string> = {
   version_conflict: 'Otro operador lo ha cambiado. Se han recargado los datos: revísalos.',
   actor_busy: 'Esa persona ya tiene una tarea activa.',
+  forbidden: 'No tienes permiso para esa acción.',
   network: 'Sin conexión con el servidor.',
 }

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from resqval.domain import (
@@ -29,6 +31,10 @@ class ActorOut(BaseModel):
     phone: str | None
     available: bool
     active_assignment_id: int | None
+    telegram_linked: bool
+    # Invitación vigente para vincular Telegram (enlace t.me/<bot>?start=<código>).
+    invite_code: str | None
+    invite_expires_at: float | None
     version: int
 
 
@@ -36,6 +42,8 @@ class Coverage(BaseModel):
     needed: int
     offered: int
     committed: int
+    # Tareas ya terminadas: su necesidad quedó atendida (no se vuelve a pedir a nadie).
+    done: int
 
 
 class TriageOut(BaseModel):
@@ -63,6 +71,10 @@ class IncidentOut(BaseModel):
     duplicate_of: int | None
     reporter: str
     source: str
+    # Quien avisó por Telegram recibe acuse y el cierre en su chat.
+    reporter_on_telegram: bool
+    latitude: float | None
+    longitude: float | None
     version: int
     created_at: float
     updated_at: float
@@ -84,6 +96,12 @@ class AssignmentOut(BaseModel):
     on_scene_at: float | None
     ended_at: float | None
     end_reason: str
+    # "telegram" si se le avisó por el bot; None si se le avisa a mano.
+    channel: str | None
+    auto: bool
+    reminded_at: float | None
+    # Estado de la entrega del último mensaje: pending | sent | failed.
+    delivery: Literal["pending", "sent", "failed"] | None
     version: int
 
 
@@ -112,10 +130,19 @@ class EventOut(BaseModel):
     summary: str
 
 
+class TelegramOut(BaseModel):
+    enabled: bool
+    mode: Literal["webhook", "polling"] | None = None
+    bot_username: str | None = None
+    ok: bool = False
+    error: str = ""
+
+
 class StateOut(BaseModel):
     revision: int
     server_time: float
     festival: str
+    telegram: TelegramOut
     zones: list[ZoneOut]
     actors: list[ActorOut]
     incidents: list[IncidentOut]

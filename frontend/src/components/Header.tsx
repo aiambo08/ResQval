@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import type { TelegramStatus } from '../api/types'
 import type { Connection } from '../hooks/live'
 import { SESSION_KEY } from '../hooks/live'
 import { api } from '../lib/api'
@@ -20,6 +21,31 @@ function Stat({ value, label, alert = false }: { value: number; label: string; a
       </div>
       <div className="mt-0.5 text-[11px] tracking-wide text-slate-400 uppercase">{label}</div>
     </div>
+  )
+}
+
+function TelegramBadge({ telegram }: { telegram: TelegramStatus }) {
+  if (!telegram.enabled) {
+    return (
+      <span className="text-xs text-slate-500" title="Sin RESQVAL_TELEGRAM_BOT_TOKEN: avisos a mano">
+        Telegram desactivado
+      </span>
+    )
+  }
+  const ok = telegram.ok ?? false
+  const name = telegram.bot_username ? `@${telegram.bot_username}` : 'Telegram'
+  const mode = telegram.mode === 'webhook' ? 'webhook' : 'polling'
+  return (
+    <span
+      className={`flex items-center gap-1.5 text-xs ${ok ? 'text-slate-300' : 'text-red-300'}`}
+      title={ok ? `Bot conectado (${mode})` : telegram.error || 'Conectando con Telegram…'}
+    >
+      <span
+        className={`inline-block size-2 rounded-full ${ok ? 'bg-sky-400' : 'bg-red-500 animate-pulse'}`}
+        aria-hidden
+      />
+      {ok ? name : `${name}: sin conexión`}
+    </span>
   )
 }
 
@@ -56,6 +82,7 @@ export function Header({ connection }: { connection: Connection }) {
         <Stat value={pending} label="Por decidir" alert={pending > 0} />
       </div>
       <div className="flex items-center gap-4 text-sm">
+        <TelegramBadge telegram={state.telegram} />
         <span className="flex items-center gap-2 text-slate-300" role="status">
           <span className={`inline-block size-2.5 rounded-full ${dot}`} aria-hidden />
           {label}

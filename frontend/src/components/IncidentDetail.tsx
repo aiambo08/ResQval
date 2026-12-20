@@ -3,7 +3,7 @@ import { type FormEvent, useState } from 'react'
 import type { Assignment, AssignmentAction, Incident, Role } from '../api/types'
 import { useCommand } from '../hooks/live'
 import { api } from '../lib/api'
-import { formatAgo, formatClock, formatCountdown, isActive } from '../lib/derive'
+import { formatAgo, formatClock, formatCountdown, isActive, mapLink, needsCall } from '../lib/derive'
 import {
   ASSIGNMENT_LABEL,
   ASSIGNMENT_STYLE,
@@ -52,6 +52,9 @@ function Detail({ incident }: { incident: Incident }) {
           {incident.life_threat ? (
             <Badge className="bg-red-950 text-red-200 ring-1 ring-red-700">Riesgo vital</Badge>
           ) : null}
+          {incident.source === 'telegram' ? (
+            <Badge className="bg-sky-950 text-sky-200 ring-1 ring-sky-800">Telegram</Badge>
+          ) : null}
           {!open && incident.close_reason ? (
             <Badge className="bg-slate-800 text-slate-300">
               Cerrado · {CLOSE_LABEL[incident.close_reason]}
@@ -95,6 +98,19 @@ function Detail({ incident }: { incident: Incident }) {
               <dd className={incident.zone_id ? '' : 'text-amber-300'}>
                 {incident.zone_id ? zoneName(incident.zone_id) : 'Sin confirmar'}
                 {incident.location_detail ? ` · ${incident.location_detail}` : ''}
+                {incident.latitude != null && incident.longitude != null ? (
+                  <>
+                    {' · '}
+                    <a
+                      className="text-sky-300 hover:underline"
+                      href={mapLink(incident.latitude, incident.longitude)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      ver en el mapa
+                    </a>
+                  </>
+                ) : null}
               </dd>
             </div>
             <div>
@@ -105,7 +121,12 @@ function Detail({ incident }: { incident: Incident }) {
             </div>
             <div>
               <dt className="text-xs text-slate-500">Avisa</dt>
-              <dd>{incident.reporter || '—'}</dd>
+              <dd>
+                {incident.reporter || '—'}
+                {incident.reporter_on_telegram ? (
+                  <span className="block text-xs text-slate-500">recibe acuse y cierre en su chat</span>
+                ) : null}
+              </dd>
             </div>
           </dl>
           {incident.triage ? (
@@ -180,7 +201,7 @@ function Coverage({ incident }: { incident: Incident }) {
       ) : (
         <div className="flex flex-wrap gap-2">
           {roles.map(([role, cov]) => {
-            const missing = Math.max(0, cov.needed - cov.committed - cov.offered)
+            const missing = Math.max(0, cov.needed - cov.committed - cov.offered - cov.done)
             return (
               <div
                 key={role}
@@ -192,10 +213,14 @@ function Coverage({ incident }: { incident: Incident }) {
                 <span className="text-slate-300">
                   {cov.committed}/{cov.needed} confirmados
                 </span>
+                {cov.done ? <span className="text-emerald-300"> · {cov.done} terminada(s)</span> : null}
                 {cov.offered ? <span className="text-amber-300"> · {cov.offered} pendiente(s)</span> : null}
                 {missing > 0 ? <span className="text-red-300"> · faltan {missing}</span> : null}
-                {cov.needed < cov.committed + cov.offered ? (
-                  <span className="text-slate-400"> · sobra(n) {cov.committed + cov.offered - cov.needed}</span>
+                {cov.needed < cov.committed + cov.offered + cov.done ? (
+                  <span className="text-slate-400">
+                    {' '}
+                    · sobra(n) {cov.committed + cov.offered + cov.done - cov.needed}
+                  </span>
                 ) : null}
               </div>
             )
@@ -246,8 +271,15 @@ const ACTION_LABEL: Record<AssignmentAction, string> = {
   cancel: 'Cancelar',
 }
 
+const DELIVERY: Record<NonNullable<Assignment['delivery']>, [string, string]> = {
+  pending: ['text-amber-300', 'enviando por Telegram…'],
+  sent: ['text-sky-300', 'avisado por Telegram'],
+  failed: ['text-red-300', 'Telegram: no se pudo entregar'],
+}
+
 function AssignmentRow({ assignment: a }: { assignment: Assignment }) {
-  const { now } = useSala()
+  const { now, state } = useSala()
+  const phone = state.actors.find((actor) => actor.id === a.actor_id)?.phone
   const { send, pending } = useCommand()
   const [eta, setEta] = useState<string | null>(null)
   const actions = ACTIONS[a.status] ?? []
@@ -284,8 +316,34 @@ function AssignmentRow({ assignment: a }: { assignment: Assignment }) {
           </span>
         ) : null}
         {a.end_reason ? <span className="text-xs text-slate-500">· {a.end_reason}</span> : null}
-        <span className="ml-auto text-xs text-slate-500">ofrecida {formatAgo(a.offered_at, now)}</span>
+        <span className="ml-auto text-xs text-slate-500">
+          {a.auto ? 'oferta automática · ' : ''}ofrecida {formatAgo(a.offered_at, now)}
+        </span>
       </div>
+      {a.channel === 'telegram' ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+          {a.delivery ? <span className={DELIVERY[a.delivery][0]}>{DELIVERY[a.delivery][1]}</span> : null}
+          {a.reminded_at && a.status === 'offered' ? (
+            <span className="text-amber-300">· recordatorio enviado {formatAgo(a.reminded_at, now)}</span>
+          ) : null}
+        </div>
+      ) : null}
+      {needsCall(a) ? (
+        <p className="mt-1.5 rounded bg-amber-950/50 px-2 py-1 text-xs text-amber-200 ring-1 ring-amber-800">
+          No respondió por Telegram: confirma por teléfono
+          {phone ? (
+            <>
+              {' '}
+              <a className="font-semibold underline" href={`tel:${phone}`}>
+                📞 {phone}
+              </a>
+            </>
+          ) : (
+            ' (sin teléfono registrado)'
+          )}
+          .
+        </p>
+      ) : null}
       {actions.length > 0 ? (
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {actions.map((action) =>

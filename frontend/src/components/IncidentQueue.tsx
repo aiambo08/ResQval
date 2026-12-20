@@ -63,6 +63,11 @@ export function IncidentQueue({
                         Riesgo vital
                       </Badge>
                     ) : null}
+                    {incident.source === 'telegram' ? (
+                      <span className="text-xs text-sky-300" title="Recibido por Telegram">
+                        Telegram
+                      </span>
+                    ) : null}
                     <span className="ml-auto text-xs text-slate-500">
                       {formatAgo(incident.created_at, now)}
                     </span>

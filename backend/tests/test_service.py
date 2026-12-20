@@ -351,3 +351,14 @@ def test_revision_increases_only_on_change(service: Service) -> None:
     assert service.revision == start + 1
     service.maintain()
     assert service.revision == start + 1
+
+
+def test_completed_task_keeps_its_need_covered(service: Service) -> None:
+    iid = incident(service, "Mareo en la pista", needs={Role.sanitario: 1})
+    aid = actor(service)
+    asg_id = offer(service, iid, aid)
+    for action in (A.accept, A.arrive, A.complete):
+        act(service, asg_id, action)
+    inc = get_incident(service, iid)
+    assert inc.uncovered == 0 and inc.coverage[Role.sanitario].done == 1
+    assert service.candidates(iid) == []

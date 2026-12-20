@@ -23,9 +23,11 @@ backend/                  Python 3.13 · FastAPI · SQLite
     commands.py           comandos de escritura (pydantic, discriminados por `type`)
     service.py            única autoridad: aplica cada comando en una transacción
     schemas.py            modelos de lectura (estado de la sala)
-    api/app.py            rutas, /healthz, SSE y servicio de la sala (SPA)
-    channels/             (fase 2) telegram.py, fake.py; (fase 4) voz opcional
-    worker.py             (fase 2) outbox: entregas con reintentos
+    api/app.py            rutas, /healthz, SSE, webhook de Telegram y servicio de la sala (SPA)
+    channels/             interfaz Channel; telegram.py (Bot API, httpx2) y fake.py (tests)
+    messages.py           textos y botones del personal y los ciudadanos (sin E/S)
+    bot.py                update de Telegram → comandos + respuestas, en una transacción
+    worker.py             outbox (entregas con reintentos) y recepción por polling/webhook
 frontend/                 React · Vite · TypeScript · TanStack Query · Tailwind
   src/api/                tipos generados desde el OpenAPI del backend
   src/hooks/live.ts       estado en vivo (SSE → recarga) y envío de comandos
@@ -34,10 +36,10 @@ Dockerfile                multi-etapa: build de Node → imagen Python que sirve
 railway.toml              1 servicio, healthcheck /healthz, volumen en /data
 ```
 
-## Flujo de datos (objetivo de la fase 2)
+## Flujo de datos
 
 ```
-Telegram ──webhook──► POST /api/telegram/webhook ──► comando ──► dominio ──► SQLite
+Telegram ─webhook o polling─► bot.py ──► comando ──► dominio ──► SQLite
                                                                    │
                                                            eventos + outbox
                                                                    │
@@ -60,3 +62,7 @@ Telegram ──webhook──► POST /api/telegram/webhook ──► comando ─
 | Hosting | Railway: 1 réplica + volumen | SQLite admite un único escritor |
 | Caducidades | Bucle de mantenimiento cada 2 s en el propio proceso (y antes de cada comando) | Ofertas y aprobaciones caducan aunque nadie toque la sala; sin cron externo |
 | Acceso | Token por operador → cookie HttpOnly `SameSite=strict`; Bearer para scripts; comprobación de `Origin` | Sin cuentas que gestionar todavía; la base de datos solo guarda hashes |
+| Autores por Telegram | Cada update entra como comando con autor «personal» o «ciudadano»; el servicio limita qué puede hacer cada uno | La autoridad sigue siendo una: el bot no decide, solo traduce |
+| Recepción de Telegram | Webhook con URL pública; *long polling* sin ella | Probar con un móvil real en local sin túneles ni despliegue |
+| Entregas | Outbox transaccional (`deliveries`), un mensaje pendiente por chat a la vez, tarjeta editada en su sitio | Ningún mensaje se pierde ni se envía por un cambio que se deshizo; el orden por chat se respeta |
+| Escalado | Recordatorio a mitad de plazo y reoferta automática solo dentro de una cadena que abrió un operador | El sistema nunca asigna el primer recurso por su cuenta; solo evita que una tarea se quede parada |

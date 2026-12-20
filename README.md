@@ -12,7 +12,7 @@
 |---|---|---|
 | 0 | Esqueleto: backend, sala web, base de datos con migraciones, Docker y CI | ✅ |
 | 1 | Núcleo usable en local: incidentes, personal, asignaciones, aprobaciones y sala en tiempo real | ✅ |
-| 2 | Telegram: avisos ciudadanos y personal con botones | ⏳ |
+| 2 | Telegram: avisos ciudadanos y personal con botones | ✅ |
 | 3 | Despliegue en Railway con volumen y backups | — |
 | 4 | Escalado por llamada (manual; voz automática opcional) | — |
 | 5 | Triaje con IA, plano del recinto, informes post-evento | — |
@@ -70,6 +70,22 @@ RESQVAL_OPERATORS="Ana:director:<token-largo>;Luis:operador:<otro-token>"
 7. **Corregir y cerrar**: cada cambio pide motivo y queda en el historial. Al cerrar, quien está en el lugar queda como «completada» y el resto se cancela.
 
 Dos operadores pueden trabajar a la vez: si ambos tocan lo mismo, el segundo recibe un aviso de conflicto y ve los datos actualizados, nunca se sobrescribe en silencio. Si el servidor se cae, la sala conserva lo último que sabía, indica «Sin conexión» y se reconecta sola.
+
+## Telegram
+
+1. Crea un bot con [@BotFather](https://t.me/BotFather) (`/newbot`) y copia su token.
+2. Ponlo en `backend/.env`: `RESQVAL_TELEGRAM_BOT_TOKEN=<token>`.
+3. Arranca el backend. Sin `RESQVAL_PUBLIC_URL` el bot funciona por *long polling*: no hace falta una URL pública, basta con el ordenador conectado a internet. La cabecera de la sala muestra `@tu_bot` en azul cuando está conectado.
+
+**Personal.** En la sala, abre a la persona y pulsa *Invitar por Telegram*. Comparte el enlace `t.me/…?start=…` (caduca en 48 h, un solo uso). Al abrirlo y pulsar *Iniciar* queda vinculada. Desde entonces:
+
+- *Ofrecer* le envía una tarjeta con **✅ Acepto / ❌ No puedo**. La misma tarjeta se va actualizando: ETA de 2, 5 o 10 min → **He llegado** → **Terminado**.
+- Tiene 90 s para responder, con un recordatorio a los 45 s. Si no responde o dice *No puedo*, la tarea se ofrece sola a la siguiente persona vinculada y libre con ese rol (primero la de la misma zona). Si no queda nadie, la sala lo indica y muestra el teléfono para llamar.
+- Lo que escribe durante una tarea llega a la sala como nota; sin tarea, como aviso nuevo. Comandos: `/tarea`, `/disponible`, `/nodisponible`, `/salir`.
+
+**Ciudadanos.** Cualquiera que escriba al bot crea un aviso (máximo 5 por hora). Recibe un acuse y, si no se detecta la zona, botones para elegirla. Puede enviar su ubicación. Lo que escriba en los 10 minutos siguientes amplía el mismo aviso (`/nuevo` para empezar otro). Se le avisa cuando hay personal asignado y cuando se cierra.
+
+Cada mensaje se guarda en la misma transacción que el cambio que lo provoca y se entrega con reintentos. Si Telegram falla, la sala lo muestra («no se pudo entregar») y pide confirmar por teléfono.
 
 ## Pruebas
 

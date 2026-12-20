@@ -139,7 +139,7 @@ def test_production_hides_docs(tmp_path) -> None:
     settings = Settings(
         db_path=tmp_path / "p.sqlite", env="production", operator_token="x" * 20, _env_file=None
     )
-    with TestClient(create_app(settings, maintenance=False)) as c:
+    with TestClient(create_app(settings, background=False)) as c:
         assert c.get("/docs").status_code == 404
 
 

@@ -11,7 +11,7 @@ from resqval.config import Settings
 
 def main() -> None:
     settings = Settings(operator_token="solo-para-exportar-el-esquema", _env_file=None)
-    schema = create_app(settings, maintenance=False).openapi()
+    schema = create_app(settings, background=False).openapi()
     text = json.dumps(schema, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     # Bytes UTF-8 con LF: en Windows, stdout usaría la página de códigos local y CRLF.
     sys.stdout.buffer.write(text.encode("utf-8"))

@@ -24,12 +24,20 @@ export function compareIncidents(a: Incident, b: Incident): number {
   )
 }
 
-export type Phase = 'uncovered' | 'pending' | 'en_route' | 'on_scene' | 'assigned' | 'closed'
+export type Phase =
+  | 'uncovered'
+  | 'pending'
+  | 'en_route'
+  | 'on_scene'
+  | 'assigned'
+  | 'done'
+  | 'closed'
 
 export const PHASE_LABEL: Record<Phase, string> = {
   uncovered: 'Sin cubrir',
   pending: 'Esperando respuesta',
   assigned: 'Asignado',
+  done: 'Atendido · por cerrar',
   en_route: 'En camino',
   on_scene: 'En el lugar',
   closed: 'Cerrado',
@@ -39,6 +47,7 @@ export const PHASE_STYLE: Record<Phase, string> = {
   uncovered: 'text-red-300',
   pending: 'text-amber-300',
   assigned: 'text-sky-300',
+  done: 'text-emerald-300',
   en_route: 'text-indigo-300',
   on_scene: 'text-emerald-300',
   closed: 'text-slate-400',
@@ -49,6 +58,10 @@ export function incidentPhase(incident: Incident, assignments: Assignment[]): Ph
   if (incident.status === 'closed') return 'closed'
   if (incident.uncovered > 0) return 'uncovered'
   const mine = assignments.filter((a) => a.incident_id === incident.id && isActive(a))
+  if (mine.length === 0) {
+    const finished = assignments.some((a) => a.incident_id === incident.id && a.status === 'completed')
+    return finished ? 'done' : 'assigned'
+  }
   if (mine.some((a) => a.status === 'offered')) return 'pending'
   if (mine.length > 0 && mine.every((a) => a.status === 'on_scene')) return 'on_scene'
   if (mine.some((a) => a.status === 'en_route' || a.status === 'on_scene')) return 'en_route'
@@ -70,6 +83,14 @@ export function actorState(actor: Actor, assignments: Assignment[]): ActorState 
     return active?.status === 'offered' ? 'offered' : 'busy'
   }
   return actor.available ? 'free' : 'unavailable'
+}
+
+/** «19:42» si es hoy; «lun 21, 19:42» si es otro día. */
+export function formatDateTime(seconds: number, now: number): string {
+  const date = new Date(seconds * 1000)
+  if (date.toDateString() === new Date(now * 1000).toDateString()) return formatClock(seconds)
+  const day = date.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' })
+  return `${day}, ${formatClock(seconds)}`
 }
 
 export function formatClock(seconds: number): string {
@@ -94,4 +115,24 @@ export function formatAgo(seconds: number, now: number): string {
 export function formatCountdown(until: number, now: number): string {
   const left = Math.max(0, Math.ceil(until - now))
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
+}
+
+/**
+ * Tarea que conviene confirmar por teléfono: se avisó por Telegram y no hubo respuesta a
+ * tiempo, o el mensaje no se pudo entregar.
+ */
+export function needsCall(a: Assignment): boolean {
+  if (a.channel !== 'telegram') return false
+  return a.status === 'expired' || (a.delivery === 'failed' && ACTIVE.has(a.status))
+}
+
+/** Enlace de invitación al bot: abre Telegram y envía `/start <código>` al pulsar «Iniciar». */
+export function inviteLink(botUsername: string | null | undefined, code: string): string | null {
+  return botUsername ? `https://t.me/${botUsername}?start=${encodeURIComponent(code)}` : null
+}
+
+export function mapLink(latitude: number, longitude: number): string {
+  const lat = latitude.toFixed(6)
+  const lon = longitude.toFixed(6)
+  return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=19/${lat}/${lon}`
 }

@@ -6,6 +6,9 @@ import {
   formatAgo,
   formatCountdown,
   incidentPhase,
+  inviteLink,
+  mapLink,
+  needsCall,
 } from './derive'
 
 function incident(over: Partial<Incident> = {}): Incident {
@@ -26,6 +29,9 @@ function incident(over: Partial<Incident> = {}): Incident {
     duplicate_of: null,
     reporter: '',
     source: 'sala',
+    reporter_on_telegram: false,
+    latitude: null,
+    longitude: null,
     version: 1,
     created_at: 1000,
     updated_at: 1000,
@@ -50,6 +56,10 @@ function assignment(over: Partial<Assignment> = {}): Assignment {
     on_scene_at: null,
     ended_at: null,
     end_reason: '',
+    channel: null,
+    auto: false,
+    reminded_at: null,
+    delivery: null,
     version: 1,
     ...over,
   }
@@ -75,6 +85,7 @@ describe('incidentPhase', () => {
     expect(incidentPhase(incident(), [assignment({ status: 'en_route' })])).toBe('en_route')
     expect(incidentPhase(incident(), [assignment({ status: 'on_scene' })])).toBe('on_scene')
     expect(incidentPhase(incident({ status: 'closed' }), [])).toBe('closed')
+    expect(incidentPhase(incident(), [assignment({ status: 'completed' })])).toBe('done')
   })
 })
 
@@ -87,6 +98,9 @@ describe('actorState', () => {
     phone: null,
     available: true,
     active_assignment_id: null,
+    telegram_linked: false,
+    invite_code: null,
+    invite_expires_at: null,
     version: 1,
   }
   it('libre, con oferta, ocupada o no disponible', () => {
@@ -108,5 +122,23 @@ describe('formatos de tiempo', () => {
   it('formatCountdown', () => {
     expect(formatCountdown(1065, 1000)).toBe('1:05')
     expect(formatCountdown(900, 1000)).toBe('0:00')
+  })
+})
+
+describe('Telegram', () => {
+  it('pide llamar si no respondió por Telegram o no se pudo entregar', () => {
+    expect(needsCall(assignment({ channel: 'telegram', status: 'expired' }))).toBe(true)
+    expect(needsCall(assignment({ channel: 'telegram', delivery: 'failed' }))).toBe(true)
+    expect(needsCall(assignment({ channel: 'telegram', delivery: 'sent' }))).toBe(false)
+    expect(needsCall(assignment({ channel: null, status: 'expired' }))).toBe(false)
+    expect(
+      needsCall(assignment({ channel: 'telegram', delivery: 'failed', status: 'completed' })),
+    ).toBe(false)
+  })
+
+  it('construye el enlace de invitación y el del mapa', () => {
+    expect(inviteLink('resqval_bot', 'abc-123')).toBe('https://t.me/resqval_bot?start=abc-123')
+    expect(inviteLink(null, 'abc')).toBeNull()
+    expect(mapLink(40.4168, -3.7038)).toContain('mlat=40.416800&mlon=-3.703800')
   })
 })

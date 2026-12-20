@@ -22,6 +22,28 @@
             "title": "Id",
             "type": "integer"
           },
+          "invite_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Code"
+          },
+          "invite_expires_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invite Expires At"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -43,6 +65,10 @@
             },
             "title": "Roles",
             "type": "array"
+          },
+          "telegram_linked": {
+            "title": "Telegram Linked",
+            "type": "boolean"
           },
           "version": {
             "title": "Version",
@@ -68,6 +94,9 @@
           "phone",
           "available",
           "active_assignment_id",
+          "telegram_linked",
+          "invite_code",
+          "invite_expires_at",
           "version"
         ],
         "title": "ActorOut",
@@ -261,6 +290,37 @@
             "title": "Actor Name",
             "type": "string"
           },
+          "auto": {
+            "title": "Auto",
+            "type": "boolean"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "sent",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery"
+          },
           "en_route_at": {
             "anyOf": [
               {
@@ -332,6 +392,17 @@
             ],
             "title": "On Scene At"
           },
+          "reminded_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reminded At"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -358,6 +429,10 @@
           "on_scene_at",
           "ended_at",
           "end_reason",
+          "channel",
+          "auto",
+          "reminded_at",
+          "delivery",
           "version"
         ],
         "title": "AssignmentOut",
@@ -567,6 +642,10 @@
             "title": "Committed",
             "type": "integer"
           },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
           "needed": {
             "title": "Needed",
             "type": "integer"
@@ -579,7 +658,8 @@
         "required": [
           "needed",
           "offered",
-          "committed"
+          "committed",
+          "done"
         ],
         "title": "Coverage",
         "type": "object"
@@ -938,6 +1018,17 @@
             "title": "Id",
             "type": "integer"
           },
+          "latitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
           "life_threat": {
             "title": "Life Threat",
             "type": "boolean"
@@ -945,6 +1036,17 @@
           "location_detail": {
             "title": "Location Detail",
             "type": "string"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
           },
           "needs": {
             "additionalProperties": {
@@ -959,6 +1061,10 @@
           "reporter": {
             "title": "Reporter",
             "type": "string"
+          },
+          "reporter_on_telegram": {
+            "title": "Reporter On Telegram",
+            "type": "boolean"
           },
           "severity": {
             "title": "Severity",
@@ -1027,12 +1133,44 @@
           "duplicate_of",
           "reporter",
           "source",
+          "reporter_on_telegram",
+          "latitude",
+          "longitude",
           "version",
           "created_at",
           "updated_at",
           "closed_at"
         ],
         "title": "IncidentOut",
+        "type": "object"
+      },
+      "InviteActor": {
+        "additionalProperties": false,
+        "description": "Genera (o renueva) el código de invitación para vincular a la persona con Telegram.",
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "integer"
+          },
+          "command_id": {
+            "maxLength": 80,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Command Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "invite_actor",
+            "default": "invite_actor",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "actor_id"
+        ],
+        "title": "InviteActor",
         "type": "object"
       },
       "LoginIn": {
@@ -1070,11 +1208,17 @@
             "$ref": "#/components/schemas/Role"
           },
           "ttl_seconds": {
-            "default": 180,
-            "maximum": 3600.0,
-            "minimum": 30.0,
-            "title": "Ttl Seconds",
-            "type": "integer"
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttl Seconds"
           },
           "type": {
             "const": "offer",
@@ -1278,6 +1422,9 @@
             "title": "Server Time",
             "type": "number"
           },
+          "telegram": {
+            "$ref": "#/components/schemas/TelegramOut"
+          },
           "zones": {
             "items": {
               "$ref": "#/components/schemas/ZoneOut"
@@ -1290,6 +1437,7 @@
           "revision",
           "server_time",
           "festival",
+          "telegram",
           "zones",
           "actors",
           "incidents",
@@ -1298,6 +1446,55 @@
           "events"
         ],
         "title": "StateOut",
+        "type": "object"
+      },
+      "TelegramOut": {
+        "properties": {
+          "bot_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Username"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "error": {
+            "default": "",
+            "title": "Error",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "polling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "ok": {
+            "default": false,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "TelegramOut",
         "type": "object"
       },
       "TriageIn": {
@@ -1406,6 +1603,34 @@
           "matches"
         ],
         "title": "TriagePreview",
+        "type": "object"
+      },
+      "UnlinkTelegram": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "integer"
+          },
+          "command_id": {
+            "maxLength": 80,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Command Id",
+            "type": "string"
+          },
+          "type": {
+            "const": "unlink_telegram",
+            "default": "unlink_telegram",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "actor_id"
+        ],
+        "title": "UnlinkTelegram",
         "type": "object"
       },
       "UpdateActor": {
@@ -1600,6 +1825,19 @@
             "title": "Incident Id",
             "type": "integer"
           },
+          "latitude": {
+            "anyOf": [
+              {
+                "maximum": 90.0,
+                "minimum": -90.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latitude"
+          },
           "life_threat": {
             "anyOf": [
               {
@@ -1622,6 +1860,19 @@
               }
             ],
             "title": "Location Detail"
+          },
+          "longitude": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Longitude"
           },
           "needs": {
             "anyOf": [
@@ -1772,9 +2023,11 @@
                     "create_actor": "#/components/schemas/CreateActor",
                     "create_incident": "#/components/schemas/CreateIncident",
                     "decide_approval": "#/components/schemas/DecideApproval",
+                    "invite_actor": "#/components/schemas/InviteActor",
                     "offer": "#/components/schemas/Offer",
                     "propose_approval": "#/components/schemas/ProposeApproval",
                     "reopen_incident": "#/components/schemas/ReopenIncident",
+                    "unlink_telegram": "#/components/schemas/UnlinkTelegram",
                     "update_actor": "#/components/schemas/UpdateActor",
                     "update_assignment": "#/components/schemas/UpdateAssignment",
                     "update_incident": "#/components/schemas/UpdateIncident"
@@ -1802,6 +2055,12 @@
                   },
                   {
                     "$ref": "#/components/schemas/UpdateActor"
+                  },
+                  {
+                    "$ref": "#/components/schemas/InviteActor"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UnlinkTelegram"
                   },
                   {
                     "$ref": "#/components/schemas/Offer"

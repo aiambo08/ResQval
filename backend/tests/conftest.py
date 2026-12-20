@@ -29,7 +29,7 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 def client(settings: Settings) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, maintenance=False), base_url="http://sala.test") as c:
+    with TestClient(create_app(settings, background=False), base_url="http://sala.test") as c:
         yield c
 
 

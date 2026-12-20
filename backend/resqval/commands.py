@@ -11,7 +11,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from resqval.domain import (
-    DEFAULT_OFFER_TTL_SECONDS,
     ApprovalKind,
     AssignmentAction,
     Category,
@@ -56,6 +55,8 @@ class UpdateIncident(_Command):
     severity: SeverityValue | None = None
     life_threat: bool | None = None
     needs: Needs | None = None
+    latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
+    longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
     reason: ShortText = ""
 
 
@@ -102,12 +103,25 @@ class UpdateActor(_Command):
     available: bool | None = None
 
 
+class InviteActor(_Command):
+    """Genera (o renueva) el código de invitación para vincular a la persona con Telegram."""
+
+    type: Literal["invite_actor"] = "invite_actor"
+    actor_id: int
+
+
+class UnlinkTelegram(_Command):
+    type: Literal["unlink_telegram"] = "unlink_telegram"
+    actor_id: int
+
+
 class Offer(_Command):
     type: Literal["offer"] = "offer"
     incident_id: int
     actor_id: int
     role: Role
-    ttl_seconds: Annotated[int, Field(ge=30, le=3600)] = DEFAULT_OFFER_TTL_SECONDS
+    # Sin valor: 90 s si la persona tiene Telegram (responde con un botón), 180 s si no.
+    ttl_seconds: Annotated[int, Field(ge=30, le=3600)] | None = None
 
 
 class UpdateAssignment(_Command):
@@ -143,12 +157,26 @@ Command = Annotated[
     | ReopenIncident
     | CreateActor
     | UpdateActor
+    | InviteActor
+    | UnlinkTelegram
     | Offer
     | UpdateAssignment
     | ProposeApproval
     | DecideApproval,
     Field(discriminator="type"),
 ]
+
+
+# ------------------------------------------------------------------ internos
+# No forman parte de `Command`: la API no los acepta; solo los genera el bot de Telegram.
+
+
+class LinkTelegram(_Command):
+    """Vincula un chat de Telegram con la persona cuyo código de invitación trae."""
+
+    type: Literal["link_telegram"] = "link_telegram"
+    code: Annotated[str, Field(min_length=4, max_length=64)]
+    chat_id: int
 
 
 class CommandResult(BaseModel):

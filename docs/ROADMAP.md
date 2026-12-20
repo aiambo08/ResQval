@@ -34,14 +34,23 @@ Pendiente detectado, para fases siguientes:
 - Editor del recinto desde la sala (hoy las zonas vienen de un JSON).
 - Purga/archivo de eventos antiguos y exportación del informe del evento.
 
-## Fase 2 — Telegram
+## Fase 2 — Telegram ✅
 
-- Webhook directo al backend (`/api/telegram/webhook`), autenticado con el secret token de Telegram.
-- **Ciudadano:** envía un aviso en texto, con ubicación o zona; recibe acuse y preguntas de aclaración.
-- **Personal:** alta con un código de invitación; recibe ofertas con botones (Acepto / No puedo / ETA / He llegado / Terminado).
-- **Escalado:** sin respuesta en 60–90 s, se reenvía, se pasa al siguiente candidato y se propone una llamada manual en la sala.
+Verificada con un bot real en el móvil (oferta → aceptación → ETA → llegada → nota → fin → cierre, y recordatorio → caducidad → aviso de llamada en la sala) y antes, de extremo a extremo, contra una Bot API simulada, con la sala en el navegador: invitación, aviso ciudadano con zona por botón, oferta, aceptación, ETA, llegada, nota, fin, recordatorio, caducidad, reoferta automática, rechazo, escalado a llamada, cierre con aviso al ciudadano y reintentos tras una caída de la API.
 
-**Hecho cuando:** el recorrido real en el móvil (aviso → oferta → aceptación → cierre) se ve en la sala en vivo.
+- **Recepción:** webhook en `/api/telegram/webhook` con el *secret token* (derivado del token del bot) si hay `RESQVAL_PUBLIC_URL`; *long polling* si no la hay (desarrollo local). Ambos pasan por el mismo manejador y cada update se procesa una sola vez.
+- **Ciudadano:** texto o ubicación → aviso con origen Telegram; acuse, pregunta de zona con botones y ampliaciones en los 10 min siguientes (`/nuevo` para otro). Se le avisa al asignar personal y al cerrar. Límite de 5 avisos por hora.
+- **Personal:** vinculación con invitación de un solo uso (48 h); tarjeta de la tarea editada en su sitio (Acepto / No puedo / ETA 2·5·10 / He llegado / Terminado); notas por texto; `/tarea`, `/disponible`, `/nodisponible`, `/salir`.
+- **Escalado:** plazo de 90 s con recordatorio a los 45 s. Sin respuesta o con «No puedo», se ofrece sola a la siguiente persona vinculada y libre (misma zona primero, nunca a quien ya tuvo el aviso). Si no queda nadie, la sala pide llamar y da el teléfono de quien no contestó.
+- **Permisos:** el personal solo responde a sus tareas (no puede cancelar); el ciudadano solo amplía o ubica sus avisos y no fija gravedad ni necesidades.
+- **Outbox (`deliveries`):** mensajes encolados en la misma transacción que el cambio; orden por chat; reintentos con espera creciente (respeta `retry_after`); fallo definitivo visible en la sala.
+- Corregido de paso: una tarea terminada cuenta como cubierta (el aviso queda «Atendido · por cerrar» en vez de «Sin cubrir»).
+
+**Hecho cuando:** el recorrido real en el móvil (aviso → oferta → aceptación → cierre) se ve en la sala en vivo. ✅
+
+Pendiente detectado:
+- Notas de voz y fotos (hoy se responde que solo se admite texto y ubicación).
+- Bloquear desde la sala un chat de ciudadano que abuse.
 
 ## Fase 3 — Despliegue
 
