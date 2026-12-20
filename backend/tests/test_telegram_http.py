@@ -246,6 +246,8 @@ def test_polling_runtime_end_to_end(tmp_path: Path) -> None:
                 return httpx2.Response(200, json={"ok": True, "result": result})
             await asyncio.sleep(0.05)
             return httpx2.Response(200, json={"ok": True, "result": []})
+        if method == "getWebhookInfo":
+            return httpx2.Response(200, json={"ok": True, "result": {"url": ""}})
         if method == "sendMessage":
             sent.append(json.loads(request.content))
             return httpx2.Response(200, json={"ok": True, "result": {"message_id": len(sent)}})
@@ -271,10 +273,57 @@ def test_polling_runtime_end_to_end(tmp_path: Path) -> None:
 
     service = asyncio.run(run())
     try:
-        assert calls[:2] == ["getMe", "deleteWebhook"]
+        assert calls[:3] == ["getMe", "getWebhookInfo", "deleteWebhook"]
         assert sent and "recibido" in sent[0]["text"] and sent[0]["chat_id"] == 42
         state = service.snapshot()
         assert state.telegram.ok and state.telegram.bot_username == "resqval_bot"
         assert state.incidents[0].zone_id == "banos"
+    finally:
+        service.close()
+
+
+def test_local_polling_never_steals_the_production_webhook(tmp_path: Path) -> None:
+    """Mismo bot en local y en producción: el local avisa y no toca el webhook de producción."""
+    from resqval.bot import Bot
+    from resqval.festival import load_festival
+    from resqval.service import Service
+    from resqval.worker import TelegramRuntime
+
+    calls: list[str] = []
+    production = "https://resqval.up.railway.app/api/telegram/webhook"
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        calls.append(method)
+        if method == "getMe":
+            return httpx2.Response(200, json={"ok": True, "result": {"username": "resqval_bot"}})
+        if method == "getWebhookInfo":
+            return httpx2.Response(200, json={"ok": True, "result": {"url": production}})
+        return httpx2.Response(200, json={"ok": True, "result": []})
+
+    settings = Settings(db_path=tmp_path / "rt.sqlite", telegram_bot_token=TOKEN, _env_file=None)
+
+    async def run() -> Service:
+        service = Service(settings.db_path, load_festival())
+        runtime = TelegramRuntime(
+            settings,
+            service,
+            Bot(service),
+            client=TelegramClient(TOKEN, transport=httpx2.MockTransport(handler)),
+        )
+        runtime.start()
+        for _ in range(40):
+            if service.snapshot().telegram.error:
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
+        await runtime.stop()
+        return service
+
+    service = asyncio.run(run())
+    try:
+        assert "deleteWebhook" not in calls and "getUpdates" not in calls
+        status = service.snapshot().telegram
+        assert not status.ok and production in (status.error or "")
     finally:
         service.close()

@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import type { TelegramStatus } from '../api/types'
 import type { Connection } from '../hooks/live'
 import { SESSION_KEY } from '../hooks/live'
 import { api } from '../lib/api'
 import { actorState } from '../lib/derive'
+import { BackupsDialog } from './BackupsDialog'
 import { useSala } from './context'
 import { Button } from './ui'
 
@@ -58,6 +60,8 @@ export function Header({ connection }: { connection: Connection }) {
   const free = state.actors.filter((a) => actorState(a, state.assignments) === 'free').length
   const pending = state.approvals.filter((a) => a.status === 'pending').length
   const [dot, label] = CONNECTION[connection]
+  const [backups, setBackups] = useState(false)
+  const director = session.role === 'director'
 
   async function logout() {
     await api.logout().catch(() => undefined)
@@ -93,10 +97,16 @@ export function Header({ connection }: { connection: Connection }) {
             ({session.role === 'director' ? 'dirección' : 'operador'})
           </span>
         </span>
+        {director ? (
+          <Button variant="ghost" size="sm" onClick={() => setBackups(true)}>
+            Copias
+          </Button>
+        ) : null}
         <Button variant="ghost" size="sm" onClick={logout}>
           Salir
         </Button>
       </div>
+      {director ? <BackupsDialog open={backups} onClose={() => setBackups(false)} /> : null}
     </header>
   )
 }

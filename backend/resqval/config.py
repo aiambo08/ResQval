@@ -7,7 +7,7 @@ import hmac
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -49,6 +49,17 @@ class Settings(BaseSettings):
     # Entorno: "development" o "production".
     env: str = "development"
 
+    # Copias de seguridad automáticas de la base (carpeta `backups` junto a ella). 0 = desactivadas.
+    backup_interval_minutes: int = 60
+    # Nombre de una copia (de la carpeta `backups`) que se restaura al arrancar. Solo para
+    # cuando la sala no arranca; después hay que quitar la variable (ver docs/RESTAURAR.md).
+    restore_from: str = ""
+
+    # Variables que inyecta Railway (sin prefijo). No hace falta definirlas a mano.
+    railway_service_id: str = Field(default="", validation_alias="RAILWAY_SERVICE_ID")
+    railway_public_domain: str = Field(default="", validation_alias="RAILWAY_PUBLIC_DOMAIN")
+    railway_volume_mount_path: str = Field(default="", validation_alias="RAILWAY_VOLUME_MOUNT_PATH")
+
     @field_validator("festival_path", "static_dir", mode="before")
     @classmethod
     def empty_is_none(cls, value: object) -> object:
@@ -62,6 +73,28 @@ class Settings(BaseSettings):
         if value and not value.startswith("https://"):
             raise ValueError("RESQVAL_PUBLIC_URL debe empezar por https:// (lo exige Telegram).")
         return value
+
+    @model_validator(mode="after")
+    def railway_defaults(self) -> Settings:
+        """En Railway: URL pública por defecto y nada de arrancar sin volumen."""
+        if not self.public_url and self.railway_public_domain:
+            self.public_url = f"https://{self.railway_public_domain.strip().rstrip('/')}"
+        if self.railway_service_id:
+            mount = self.railway_volume_mount_path.strip()
+            if not mount:
+                raise ValueError(
+                    "Este servicio de Railway no tiene volumen: los datos se perderían en el "
+                    "siguiente despliegue. Añade un volumen montado en /data."
+                )
+            if not Path(self.db_path).resolve().is_relative_to(Path(mount).resolve()):
+                raise ValueError(
+                    f"RESQVAL_DB_PATH ({self.db_path}) no está dentro del volumen ({mount})."
+                )
+        return self
+
+    @property
+    def backup_dir(self) -> Path:
+        return Path(self.db_path).parent / "backups"
 
     @property
     def telegram_enabled(self) -> bool:

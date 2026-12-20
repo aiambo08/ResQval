@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -26,6 +27,9 @@ log = logging.getLogger("resqval.worker")
 DELIVERY_IDLE_SECONDS = 0.5
 SETUP_RETRY_SECONDS = 10.0
 POLL_ERROR_SECONDS = 5.0
+WEBHOOK_CHECK_SECONDS = 300.0
+# Un error de entrega del webhook más reciente que esto se muestra en la sala.
+WEBHOOK_ERROR_WINDOW_SECONDS = 900.0
 WEBHOOK_PATH = "/api/telegram/webhook"
 
 
@@ -119,8 +123,12 @@ class TelegramRuntime:
             if not sent:
                 await asyncio.sleep(DELIVERY_IDLE_SECONDS)
 
-    async def _setup(self) -> None:
-        """Identifica el bot y registra (o retira) el webhook; reintenta hasta lograrlo."""
+    async def _setup(self) -> bool:
+        """Identifica el bot y registra el webhook (o prepara el polling); reintenta hasta lograrlo.
+
+        Devuelve False si no debe recibir: el bot ya entrega por webhook a otro servidor
+        (típicamente, producción) y el polling local se lo quitaría sin avisar.
+        """
         while True:
             try:
                 me = await self.client.get_me()
@@ -130,19 +138,50 @@ class TelegramRuntime:
                     await self.client.set_webhook(url, self.settings.telegram_webhook_secret)
                     log.info("Telegram: @%s por webhook en %s", self.username, url)
                 else:
+                    current = (await self.client.get_webhook_info()).get("url") or ""
+                    if current:
+                        error = (
+                            f"@{self.username} ya entrega por webhook a {current}. No se toca: "
+                            "usa otro bot para desarrollo (o borra ese webhook a propósito)."
+                        )
+                        log.error("Telegram: %s", error)
+                        self._status(ok=False, error=error)
+                        return False
                     await self.client.delete_webhook()
                     log.info("Telegram: @%s por long polling (sin URL pública)", self.username)
                 self._status(ok=True)
-                return
+                return True
             except TelegramError as exc:
                 hint = " (¿token del bot correcto?)" if exc.code in (401, 404) else ""
                 log.error("Telegram no disponible: %s%s", exc, hint)
                 self._status(ok=False, error=f"{exc}{hint}")
                 await asyncio.sleep(SETUP_RETRY_SECONDS * (6 if hint else 1))
 
+    async def _watch_webhook(self) -> None:
+        """Comprueba cada pocos minutos que Telegram entrega al webhook sin errores."""
+        while True:
+            await asyncio.sleep(WEBHOOK_CHECK_SECONDS)
+            try:
+                info = await self.client.get_webhook_info()
+            except TelegramError as exc:
+                self._status(ok=False, error=str(exc))
+                continue
+            expected = f"{self.settings.public_url}{WEBHOOK_PATH}"
+            if info.get("url") != expected:
+                log.warning("Webhook cambiado fuera de ResQval (%s): se registra", info.get("url"))
+                await self._setup()
+                continue
+            last_error = info.get("last_error_date") or 0
+            if last_error and time.time() - last_error < WEBHOOK_ERROR_WINDOW_SECONDS:
+                self._status(ok=False, error=f"Webhook: {info.get('last_error_message', '')}")
+            else:
+                self._status(ok=True)
+
     async def _receive(self) -> None:
-        await self._setup()
+        if not await self._setup():
+            return
         if self.mode == "webhook":
+            await self._watch_webhook()
             return
         offset: int | None = None
         while True:

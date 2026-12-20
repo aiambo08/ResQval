@@ -15,6 +15,8 @@ export type Session = S['SessionOut']
 export type CommandResult = S['CommandResult']
 export type TriagePreview = S['TriagePreview']
 export type TelegramStatus = S['TelegramOut']
+export type Backup = S['BackupOut']
+export type RestoreResult = S['RestoreOut']
 
 export type Role = S['Role']
 export type Category = S['Category']

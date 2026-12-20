@@ -1,8 +1,10 @@
 /** Cliente de la API. Mismo origen: la sesión del operador viaja en una cookie HttpOnly. */
 import type {
+  Backup,
   Candidate,
   CommandInput,
   CommandResult,
+  RestoreResult,
   Session,
   State,
   TriagePreview,
@@ -61,7 +63,21 @@ export const api = {
   triage: (text: string) => post<TriagePreview>('/api/triage', { text }),
   command: (command: CommandInput, commandId = newCommandId()) =>
     post<CommandResult>('/api/commands', { ...command, command_id: commandId }),
+  backups: () => request<Backup[]>('/api/backups'),
+  createBackup: () => request<Backup>('/api/backups', { method: 'POST' }),
+  uploadBackup: (file: Blob) =>
+    request<Backup>('/api/backups/upload', {
+      method: 'POST',
+      body: file,
+      headers: { 'Content-Type': 'application/octet-stream' },
+    }),
+  restoreBackup: (name: string) =>
+    request<RestoreResult>(`/api/backups/${encodeURIComponent(name)}/restore`, {
+      method: 'POST',
+    }),
 }
+
+export const backupUrl = (name: string) => `/api/backups/${encodeURIComponent(name)}`
 
 export interface Health {
   ok: boolean

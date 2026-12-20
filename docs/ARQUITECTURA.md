@@ -33,7 +33,8 @@ frontend/                 React · Vite · TypeScript · TanStack Query · Tailw
   src/hooks/live.ts       estado en vivo (SSE → recarga) y envío de comandos
   src/components/         cola, detalle, personal, decisiones graves, registro
 Dockerfile                multi-etapa: build de Node → imagen Python que sirve todo
-railway.toml              1 servicio, healthcheck /healthz, volumen en /data
+docker/entrypoint.sh      da /data al usuario sin privilegios y baja de root (setpriv)
+docs/DESPLIEGUE.md        Railway paso a paso; docs/RESTAURAR.md, runbook de restauración
 ```
 
 ## Flujo de datos
@@ -59,7 +60,11 @@ Telegram ─webhook o polling─► bot.py ──► comando ──► dominio �
 | Canal principal | Bot de Telegram (webhook directo) | Gratis, notificaciones push, botones, ubicación |
 | Voz | Fuera del núcleo. Escalado a llamada manual; adaptador opcional | Ninguna telefonía real es gratuita de forma sostenida |
 | Concurrencia | `command_id` idempotente + `expected_version` (409 si es antigua) | Dos operadores no se pisan y los reintentos no duplican efectos |
-| Hosting | Railway: 1 réplica + volumen | SQLite admite un único escritor |
+| Hosting | Railway: 1 réplica + volumen, configurado en el panel | SQLite admite un único escritor. Sin `railway.toml`: Railway lo retira (no se lee en servicios nuevos; fin el 2027-01-01) y su sustituto exige npm y CLI para un solo servicio |
+| Copias | API de backup de SQLite en el propio proceso, cada hora si hubo cambios, a `/data/backups` con rotación; antes de migrar y de restaurar | Consistentes sin parar el servicio y sin cron externo; restaurar nunca destruye (siempre hay copia del estado anterior) |
+| Restauración | En caliente desde la sala (dirección) y en frío con `RESQVAL_RESTORE_FROM` | La sala cubre el error humano; la variable, la base dañada que no deja arrancar |
+| Arranque seguro | En Railway, sin volumen o con la base fuera de él, el servidor no arranca | Un despliegue sin volumen perdería todo en el siguiente |
+| Telegram local vs. producción | El *polling* local no borra un webhook ajeno | Probar en local con el bot de producción lo dejaría mudo sin avisar |
 | Caducidades | Bucle de mantenimiento cada 2 s en el propio proceso (y antes de cada comando) | Ofertas y aprobaciones caducan aunque nadie toque la sala; sin cron externo |
 | Acceso | Token por operador → cookie HttpOnly `SameSite=strict`; Bearer para scripts; comprobación de `Origin` | Sin cuentas que gestionar todavía; la base de datos solo guarda hashes |
 | Autores por Telegram | Cada update entra como comando con autor «personal» o «ciudadano»; el servicio limita qué puede hacer cada uno | La autoridad sigue siendo una: el bot no decide, solo traduce |

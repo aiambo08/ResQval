@@ -13,7 +13,7 @@
 | 0 | Esqueleto: backend, sala web, base de datos con migraciones, Docker y CI | ✅ |
 | 1 | Núcleo usable en local: incidentes, personal, asignaciones, aprobaciones y sala en tiempo real | ✅ |
 | 2 | Telegram: avisos ciudadanos y personal con botones | ✅ |
-| 3 | Despliegue en Railway con volumen y backups | — |
+| 3 | Despliegue en Railway con volumen y backups | 🚧 listo para desplegar |
 | 4 | Escalado por llamada (manual; voz automática opcional) | — |
 | 5 | Triaje con IA, plano del recinto, informes post-evento | — |
 
@@ -105,7 +105,13 @@ docker build -t resqval .
 docker run -p 8000:8000 -v resqval-data:/data -e RESQVAL_OPERATORS="Ana:director:<token>" resqval
 ```
 
-En producción (`RESQVAL_ENV=production`, el valor de la imagen) el arranque falla si no hay operadores configurados, la cookie de sesión es `Secure` y `/docs` está desactivado.
+En producción (`RESQVAL_ENV=production`, el valor de la imagen) el arranque falla si no hay operadores configurados, la cookie de sesión es `Secure` y `/docs` está desactivado. El contenedor arranca como root solo para dar `/data` al usuario sin privilegios y la aplicación corre como ese usuario.
+
+## Despliegue y copias de seguridad
+
+- Railway: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
+- Copias automáticas cada hora en `/data/backups`. Dirección las gestiona desde la sala (botón **Copias**: crear, descargar, subir y restaurar).
+- Si algo va mal: [docs/RESTAURAR.md](docs/RESTAURAR.md).
 
 ## Licencia
 

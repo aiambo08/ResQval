@@ -15,11 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from resqval import backup as bk
 from resqval import commands as c
 from resqval import messages as msg
 from resqval.auth import CITIZEN, SALA, STAFF, Operator, hash_token
 from resqval.channels import Message
-from resqval.db import connect, migrate
+from resqval.db import available_migrations, connect, migrate, schema_version
 from resqval.domain import (
     ACTIVE_ASSIGNMENT,
     APPROVAL_LABELS,
@@ -63,6 +64,7 @@ ACTIVE_SQL = "('offered', 'accepted', 'en_route', 'on_scene')"
 # Lo que cubre una necesidad: lo activo y lo ya terminado.
 COVERING_SQL = "('offered', 'accepted', 'en_route', 'on_scene', 'completed')"
 MAX_DELIVERY_ATTEMPTS = 8
+BACKUP_RETRY_SECONDS = 300
 COMMITTED = {AssignmentStatus.accepted, AssignmentStatus.en_route, AssignmentStatus.on_scene}
 RECENT_SECONDS = 12 * 3600
 CLOSE_LABELS = {
@@ -102,17 +104,43 @@ class Service:
         festival: Festival,
         *,
         clock: Callable[[], float] = time.time,
+        backup_dir: Path | None = None,
     ) -> None:
         self.conn = connect(db_path)
         self.lock = threading.RLock()
         self.clock = clock
         self.festival = festival
+        in_memory = str(db_path) == ":memory:"
+        self.backup_dir = backup_dir or (None if in_memory else Path(db_path).parent / "backups")
+        self._last_backup_at = 0.0
+        self._last_backup_revision: int | None = None
         with self.lock:
+            existed = self._backup_before_migrating()
             migrate(self.conn)
             self._sync_zones()
             self.revision = self._read_revision()
+        if not existed:
+            self._last_backup_revision = self.revision  # base nueva: nada que copiar aún
+        if self.backup_dir is not None and (on_disk := bk.list_backups(self.backup_dir)):
+            self._last_backup_at = on_disk[0].created_at
         self._zone_refs = [ZoneRef(z.id, z.name, tuple(z.aliases)) for z in festival.zones]
         self.telegram = TelegramOut(enabled=False)
+
+    def _backup_before_migrating(self) -> bool:
+        """Si la base ya existía y hay migraciones pendientes, se copia antes de tocarla.
+
+        Devuelve si la base ya existía.
+        """
+        exists = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+        ).fetchone()
+        if not exists or self.backup_dir is None:
+            return bool(exists)
+        current = schema_version(self.conn)
+        if any(version > current for version, _, _ in available_migrations()):
+            path = bk.write_backup(self.conn, self.backup_dir, self.clock(), "antes-de-migrar")
+            log.info("Copia previa a la migración: %s", path.name)
+        return True
 
     # ------------------------------------------------------------------ infraestructura
 
@@ -1028,6 +1056,113 @@ class Service:
             "INSERT INTO events (at, operator, kind, incident_id, summary) VALUES (?, ?, ?, ?, ?)",
             (now, op.name if op else "sistema", kind, incident_id, summary),
         )
+
+    # ------------------------------------------------------------------ copias de seguridad
+
+    @property
+    def max_schema(self) -> int:
+        return max(version for version, _, _ in available_migrations())
+
+    def create_backup(self, reason: str = "manual") -> bk.BackupFile:
+        if self.backup_dir is None:
+            raise DomainError("backups_disabled", "Esta instalación no guarda copias.", 409)
+        with self.lock:
+            now = self.clock()
+            path = bk.write_backup(self.conn, self.backup_dir, now, reason)
+            self._last_backup_at = now
+            self._last_backup_revision = self.revision
+        log.info("Copia de seguridad creada: %s", path.name)
+        return next(b for b in bk.list_backups(self.backup_dir) if b.name == path.name)
+
+    def backup_if_due(self, interval_seconds: float) -> bk.BackupFile | None:
+        """Copia automática si pasó el intervalo y hubo cambios desde la última."""
+        if self.backup_dir is None or interval_seconds <= 0:
+            return None
+        now = self.clock()
+        if now - self._last_backup_at < interval_seconds:
+            return None
+        if self._last_backup_revision == self.revision:
+            return None  # sin cambios: el reloj no se toca y el próximo cambio se copia ya
+        try:
+            made = self.create_backup("auto")
+        except Exception:
+            # Reintento en 5 min, no en cada vuelta del mantenimiento (p. ej., disco lleno).
+            self._last_backup_at = now - interval_seconds + BACKUP_RETRY_SECONDS
+            raise
+        removed = bk.prune(self.backup_dir, now)
+        if removed:
+            log.info("Rotación de copias: %d borradas", len(removed))
+        return made
+
+    def list_backups(self) -> list[bk.BackupFile]:
+        return bk.list_backups(self.backup_dir) if self.backup_dir else []
+
+    def backup_path(self, name: str) -> Path:
+        if self.backup_dir is None:
+            raise DomainError("not_found", "No existe esa copia.", 404)
+        return bk.resolve(self.backup_dir, name)
+
+    def import_backup(self, tmp_path: Path) -> bk.BackupFile:
+        """Valida un fichero subido y lo guarda como copia «subida» (no restaura nada)."""
+        if self.backup_dir is None:
+            raise DomainError("backups_disabled", "Esta instalación no guarda copias.", 409)
+        bk.inspect(tmp_path, max_schema=self.max_schema)
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        now = self.clock()
+        seq = 0
+        while (final := self.backup_dir / bk.backup_name(now, "subida", seq)).exists():
+            seq += 1
+        tmp_path.replace(final)
+        return next(b for b in bk.list_backups(self.backup_dir) if b.name == final.name)
+
+    def restore_backup(self, name: str, operator: Operator) -> tuple[str, bk.Summary]:
+        """Sustituye todo el estado por el de una copia, en caliente.
+
+        Antes se guarda una copia del estado actual (deshacer = restaurar esa). Se conservan
+        las sesiones abiertas de la sala; los mensajes pendientes de la copia se descartan
+        (se habrían enviado ya o serían de un estado antiguo).
+        """
+        if not operator.is_director:
+            raise DomainError("director_required", "Solo dirección puede restaurar copias.", 403)
+        path = self.backup_path(name)
+        summary = bk.inspect(path, max_schema=self.max_schema)
+        with self.lock:
+            safety = self.create_backup("antes-de-restaurar")
+            sessions = self.conn.execute("SELECT * FROM sessions").fetchall()
+            previous_revision = self.revision
+            source = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+            try:
+                source.backup(self.conn)
+            finally:
+                source.close()
+            self.conn.execute("PRAGMA journal_mode = WAL")
+            migrate(self.conn)
+            self._sync_zones()
+            with self._tx() as now:
+                self.conn.execute("DELETE FROM sessions")
+                self.conn.executemany(
+                    "INSERT INTO sessions (token_hash, operator_id, created_at, expires_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    [tuple(r) for r in sessions],
+                )
+                self.conn.execute(
+                    "UPDATE deliveries SET status = 'superseded' WHERE status = 'pending'"
+                )
+                # La revisión nunca retrocede: la sala de todos los operadores se recarga.
+                self.conn.execute(
+                    "UPDATE revision SET value = MAX(value, ?) + 1 WHERE id = 1",
+                    (previous_revision,),
+                )
+                self._event(
+                    now,
+                    operator,
+                    "system.restored",
+                    None,
+                    f"Restaurada la copia {name}. Copia del estado anterior: {safety.name}",
+                )
+            self._last_backup_revision = None
+        log.warning("Copia restaurada por %s: %s (anterior: %s)", operator.name, name, safety.name)
+        return safety.name, summary
 
     # ------------------------------------------------------------------ outbox
 

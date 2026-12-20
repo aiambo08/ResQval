@@ -59,6 +59,25 @@ Pendiente detectado:
 
 **Hecho cuando:** hay una URL pública estable y una restauración ensayada.
 
+Estado: 🚧 código listo; falta crear el servicio en Railway y ensayar allí.
+
+- Imagen apta para Railway:
+  - sin `VOLUME` (Railway lo rechaza);
+  - el entrypoint da `/data` al usuario sin privilegios;
+  - sin volumen, el servidor no arranca.
+- Configuración en el panel de Railway, sin `railway.toml` (obsoleto; ver [DESPLIEGUE.md](DESPLIEGUE.md)). `RESQVAL_PUBLIC_URL` se deduce de `RAILWAY_PUBLIC_DOMAIN`.
+- Copias con la API de backup de SQLite:
+  - cada hora si hubo cambios, con rotación (48 recientes + 1 diaria durante 30 días);
+  - automáticas antes de migrar y de restaurar.
+- Restauración:
+  - en caliente desde la sala (dirección: crear, descargar, subir y restaurar; las sesiones se conservan);
+  - en frío con `RESQVAL_RESTORE_FROM` (`ultima` o un nombre), que aparta la base dañada a `rescate-…/`.
+  - Ambas ensayadas en local con la imagen real.
+- Telegram:
+  - el webhook se comprueba cada 5 min y sus errores se muestran en la sala;
+  - el *polling* local no le quita el webhook a producción.
+- Runbook: [RESTAURAR.md](RESTAURAR.md).
+
 ## Fase 4 — Escalado por llamada
 
 - En el núcleo: botón «llamar» (`tel:`) y registro manual del resultado.

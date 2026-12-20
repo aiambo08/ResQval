@@ -187,3 +187,20 @@ class ErrorOut(BaseModel):
     ok: bool = False
     error: str
     message: str
+
+
+class BackupOut(BaseModel):
+    name: str
+    created_at: float
+    reason: str
+    reason_label: str
+    size: int
+
+
+class RestoreOut(BaseModel):
+    restored: str
+    # Copia del estado justo anterior: restaurarla deshace la restauración.
+    previous_state_backup: str
+    incidents: int
+    actors: int
+    last_event_at: float | None

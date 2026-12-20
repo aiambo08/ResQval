@@ -21,16 +21,20 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from resqval import __version__
+from resqval import backup as bk
 from resqval.auth import COOKIE_NAME, Operator, find_operator, invalid_credentials, parse_operators
 from resqval.bot import Bot
 from resqval.commands import Command, CommandResult
 from resqval.config import Settings, get_settings
+from resqval.db import available_migrations
 from resqval.domain import DomainError
 from resqval.festival import load_festival
 from resqval.schemas import (
+    BackupOut,
     CandidateOut,
     ErrorOut,
     LoginIn,
+    RestoreOut,
     SessionOut,
     StateOut,
     TelegramOut,
@@ -48,6 +52,7 @@ UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 MAINTENANCE_SECONDS = 2.0
 STREAM_POLL_SECONDS = 0.5
 STREAM_KEEPALIVE_SECONDS = 15.0
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 ERRORS = {401: {"model": ErrorOut}, 403: {"model": ErrorOut}, 409: {"model": ErrorOut}}
 
@@ -82,14 +87,32 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        service = Service(settings.db_path, load_festival(settings.festival_path))
+        if name := settings.restore_from.strip():
+            try:
+                bk.restore_on_start(
+                    Path(settings.db_path),
+                    settings.backup_dir,
+                    name,
+                    max_schema=max(v for v, _, _ in available_migrations()),
+                )
+            except DomainError as exc:
+                raise RuntimeError(f"RESQVAL_RESTORE_FROM={name}: {exc}") from None
+        else:
+            bk.clear_restore_marker(settings.backup_dir)
+        service = Service(
+            settings.db_path, load_festival(settings.festival_path), backup_dir=settings.backup_dir
+        )
         bot = Bot(service)
         app.state.service = service
         app.state.bot = bot
         if settings.telegram_enabled:
             mode = "webhook" if settings.public_url else "polling"
             service.telegram = TelegramOut(enabled=True, mode=mode)
-        task = asyncio.create_task(_maintenance_loop(service)) if background else None
+        task = (
+            asyncio.create_task(_maintenance_loop(service, settings.backup_interval_minutes * 60))
+            if background
+            else None
+        )
         runtime = None
         if background and settings.telegram_enabled:
             runtime = TelegramRuntime(settings, service, bot)
@@ -240,6 +263,78 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    # ------------------------------------------------------------------ copias de seguridad
+
+    def director(operator: Operator) -> Operator:
+        if not operator.is_director:
+            raise DomainError("director_required", "Solo dirección gestiona las copias.", 403)
+        return operator
+
+    def backup_out(b: bk.BackupFile) -> BackupOut:
+        return BackupOut(
+            name=b.name,
+            created_at=b.created_at,
+            reason=b.reason,
+            reason_label=bk.REASONS.get(b.reason, b.reason),
+            size=b.size,
+        )
+
+    @app.get("/api/backups", tags=["copias"], responses=ERRORS)
+    def list_backups(operator: OperatorDep, service: ServiceDep) -> list[BackupOut]:
+        director(operator)
+        return [backup_out(b) for b in service.list_backups()]
+
+    @app.post("/api/backups", tags=["copias"], responses=ERRORS)
+    def create_backup(operator: OperatorDep, service: ServiceDep) -> BackupOut:
+        director(operator)
+        return backup_out(service.create_backup("manual"))
+
+    @app.get("/api/backups/{name}", tags=["copias"], responses=ERRORS)
+    def download_backup(name: str, operator: OperatorDep, service: ServiceDep) -> FileResponse:
+        director(operator)
+        return FileResponse(
+            service.backup_path(name),
+            media_type="application/vnd.sqlite3",
+            filename=name,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/backups/upload", tags=["copias"], responses=ERRORS)
+    async def upload_backup(
+        request: Request, operator: OperatorDep, service: ServiceDep
+    ) -> BackupOut:
+        """Sube un fichero .sqlite (cuerpo binario) como copia. No restaura nada todavía."""
+        director(operator)
+        if service.backup_dir is None:
+            raise DomainError("backups_disabled", "Esta instalación no guarda copias.", 409)
+        service.backup_dir.mkdir(parents=True, exist_ok=True)
+        tmp = service.backup_dir / f"subida-{secrets.token_hex(8)}.part"
+        size = 0
+        try:
+            with tmp.open("wb") as fh:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise DomainError("too_large", "El fichero supera 512 MB.", 413)
+                    fh.write(chunk)
+            if size == 0:
+                raise DomainError("invalid_backup", "El fichero está vacío.")
+            return backup_out(await run_in_threadpool(service.import_backup, tmp))
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    @app.post("/api/backups/{name}/restore", tags=["copias"], responses=ERRORS)
+    def restore_backup(name: str, operator: OperatorDep, service: ServiceDep) -> RestoreOut:
+        director(operator)
+        previous, summary = service.restore_backup(name, operator)
+        return RestoreOut(
+            restored=name,
+            previous_state_backup=previous,
+            incidents=summary.incidents,
+            actors=summary.actors,
+            last_event_at=summary.last_event_at,
+        )
+
     # ------------------------------------------------------------------ Telegram
 
     @app.post(WEBHOOK_PATH, include_in_schema=False)
@@ -283,14 +378,18 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
     return app
 
 
-async def _maintenance_loop(service: Service) -> None:
-    """Caduca ofertas y propuestas vencidas aunque nadie envíe comandos."""
+async def _maintenance_loop(service: Service, backup_interval: float) -> None:
+    """Caduca ofertas y propuestas vencidas aunque nadie envíe comandos; copias periódicas."""
     while True:
         await asyncio.sleep(MAINTENANCE_SECONDS)
         try:
             await run_in_threadpool(service.maintain)
         except Exception:  # noqa: BLE001 — el bucle no debe morir por un fallo puntual
             log.exception("Fallo en el mantenimiento periódico")
+        try:
+            await run_in_threadpool(service.backup_if_due, backup_interval)
+        except Exception:  # noqa: BLE001
+            log.exception("Fallo en la copia de seguridad periódica")
 
 
 def _authenticate(request: Request, service: Service, operators: list[Operator]) -> Operator | None:

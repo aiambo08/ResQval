@@ -92,6 +92,10 @@ class TelegramClient:
             drop_pending_updates=False,
         )
 
+    async def get_webhook_info(self) -> dict[str, Any]:
+        info = await self.call("getWebhookInfo")
+        return info if isinstance(info, dict) else {}
+
     async def delete_webhook(self) -> None:
         await self.call("deleteWebhook", drop_pending_updates=False)
 
