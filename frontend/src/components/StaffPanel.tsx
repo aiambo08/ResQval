@@ -3,8 +3,9 @@ import type { Actor, Role } from '../api/types'
 import { useCommand } from '../hooks/live'
 import { ACTOR_STATE_LABEL, type ActorState, actorState, formatDateTime, inviteLink } from '../lib/derive'
 import { ROLE_LABEL, ROLES } from '../lib/labels'
+import { formatEta } from '../lib/plan'
 import { useSala } from './context'
-import { Badge, Button, Empty, Field, inputClass, Modal, Panel } from './ui'
+import { Badge, Button, Empty, Field, inputClass, Modal } from './ui'
 
 const STATE_STYLE: Record<ActorState, string> = {
   free: 'bg-emerald-900/60 text-emerald-200',
@@ -15,8 +16,9 @@ const STATE_STYLE: Record<ActorState, string> = {
 const ORDER: ActorState[] = ['free', 'offered', 'busy', 'unavailable']
 
 export function StaffPanel() {
-  const { state, zoneName, select } = useSala()
+  const { state, live, zoneName, select } = useSala()
   const { send, pending } = useCommand()
+  const spots = new Map(live?.staff.map((s) => [s.actor_id, s]))
   const [editing, setEditing] = useState<Actor | 'new' | null>(null)
   const [role, setRole] = useState<Role | ''>('')
 
@@ -39,10 +41,8 @@ export function StaffPanel() {
   }
 
   return (
-    <Panel
-      title={`Personal (${state.actors.length})`}
-      actions={
-        <div className="flex items-center gap-1">
+    <>
+        <div className="flex items-center justify-end gap-1 border-b border-slate-800 px-3 py-1.5">
           <select
             aria-label="Filtrar por rol"
             className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs"
@@ -60,13 +60,13 @@ export function StaffPanel() {
             + Alta
           </Button>
         </div>
-      }
-    >
       {rows.length === 0 ? (
         <Empty>Da de alta al personal de turno para poder asignar tareas.</Empty>
       ) : (
         <ul className="divide-y divide-slate-800">
           {rows.map(({ actor, status }) => {
+            const spot = spots.get(actor.id)
+            const eta = formatEta(spot?.eta_seconds)
             const task = state.assignments.find((a) => a.id === actor.active_assignment_id)
             return (
               <li key={actor.id} className="flex items-center gap-2 px-3 py-2 text-sm">
@@ -92,13 +92,25 @@ export function StaffPanel() {
                   </div>
                   <div className="truncate text-xs text-slate-400">
                     {actor.roles.map((r) => ROLE_LABEL[r]).join(', ')}
-                    {actor.zone_id ? ` · ${zoneName(actor.zone_id)}` : ''}
+                    {spot?.source === 'live' ? (
+                      <span className="text-emerald-300" title="Posición en vivo">
+                        {' '}
+                        · ◉ {zoneName(spot.zone_id)}
+                      </span>
+                    ) : spot?.source === 'outside' ? (
+                      <span className="text-amber-300"> · fuera del recinto</span>
+                    ) : actor.zone_id ? (
+                      ` · ${zoneName(actor.zone_id)}`
+                    ) : (
+                      ''
+                    )}
                     {task ? (
                       <>
                         {' · '}
                         <button type="button" className="text-sky-300 hover:underline" onClick={() => select(task.incident_id)}>
                           aviso #{task.incident_id}
                         </button>
+                        {eta && spot?.incident_id != null ? ` · llega en ${eta}` : ''}
                       </>
                     ) : null}
                   </div>
@@ -114,7 +126,7 @@ export function StaffPanel() {
         </ul>
       )}
       <ActorDialog actor={editing} onClose={() => setEditing(null)} />
-    </Panel>
+    </>
   )
 }
 
@@ -131,6 +143,7 @@ function ActorForm({ actor, onClose }: { actor: Actor | 'new'; onClose: () => vo
   const [roles, setRoles] = useState<Role[]>(existing?.roles ?? [])
   const [zone, setZone] = useState(existing?.zone_id ?? '')
   const [phone, setPhone] = useState(existing?.phone ?? '')
+  const [device, setDevice] = useState(existing?.device_id ?? '')
   const isNew = existing === null
 
   async function submit() {
@@ -143,6 +156,7 @@ function ActorForm({ actor, onClose }: { actor: Actor | 'new'; onClose: () => vo
               roles,
               zone_id: zone || null,
               phone: phone.trim() || null,
+              device_id: device.trim() || null,
             },
             `${name.trim()} dado de alta`,
           )
@@ -155,6 +169,7 @@ function ActorForm({ actor, onClose }: { actor: Actor | 'new'; onClose: () => vo
               roles,
               ...(zone ? { zone_id: zone } : { clear_zone: existing.zone_id !== null }),
               phone: phone.trim(),
+              device_id: device.trim(),
             }, undefined, { onConflict: onClose })
           : null
     if (result) onClose()
@@ -210,6 +225,14 @@ function ActorForm({ actor, onClose }: { actor: Actor | 'new'; onClose: () => vo
           )}
         </Field>
       </div>
+      <Field
+        label="Identificador del pase o localizador (opcional)"
+        hint="El que envía su GPS o baliza: con él se le ve moverse en el plano. También vale compartir la ubicación en directo con el bot."
+      >
+        {(id) => (
+          <input id={id} className={inputClass} maxLength={64} value={device} onChange={(e) => setDevice(e.target.value)} />
+        )}
+      </Field>
       {existing ? <TelegramSection actorId={existing.id} /> : null}
     </Modal>
   )

@@ -19,7 +19,8 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 
 API_BASE = "https://api.telegram.org"
 POLL_TIMEOUT_SECONDS = 25
-ALLOWED_UPDATES = ["message", "callback_query"]
+# edited_message: así llega cada movimiento de una ubicación en directo.
+ALLOWED_UPDATES = ["message", "edited_message", "callback_query"]
 
 
 class TelegramError(DeliveryError):

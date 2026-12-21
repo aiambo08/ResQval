@@ -1,8 +1,18 @@
 import { useMemo, useState } from 'react'
-import { compareIncidents, formatAgo, incidentPhase, PHASE_LABEL, PHASE_STYLE } from '../lib/derive'
+import type { Live } from '../api/types'
+import { compareIncidents, formatAgo, formatElapsed, incidentPhase, PHASE_LABEL, PHASE_STYLE } from '../lib/derive'
 import { CATEGORY_LABEL, SEVERITY_LABEL, SEVERITY_STYLE } from '../lib/labels'
+import { formatEta } from '../lib/plan'
 import { useSala } from './context'
 import { Badge, Button, Empty, Panel } from './ui'
+
+/** Llegada estimada de la primera persona que va hacia el aviso. */
+function soonest(live: Live | null, incidentId: number): string | null {
+  const times = (live?.staff ?? [])
+    .filter((s) => s.incident_id === incidentId && s.eta_seconds != null)
+    .map((s) => s.eta_seconds as number)
+  return times.length ? formatEta(Math.min(...times)) : null
+}
 
 export function IncidentQueue({
   selected,
@@ -11,7 +21,7 @@ export function IncidentQueue({
   selected: number | null
   onNew: () => void
 }) {
-  const { state, now, zoneName, select } = useSala()
+  const { state, live, now, zoneName, select } = useSala()
   const [showClosed, setShowClosed] = useState(false)
 
   const list = useMemo(
@@ -43,6 +53,7 @@ export function IncidentQueue({
           {list.map((incident) => {
             const phase = incidentPhase(incident, state.assignments)
             const active = incident.id === selected
+            const eta = soonest(live, incident.id)
             return (
               <li key={incident.id}>
                 <button
@@ -68,9 +79,18 @@ export function IncidentQueue({
                         Telegram
                       </span>
                     ) : null}
-                    <span className="ml-auto text-xs text-slate-500">
-                      {formatAgo(incident.created_at, now)}
-                    </span>
+                    {phase === 'uncovered' || phase === 'pending' ? (
+                      <span
+                        className="ml-auto text-xs font-semibold text-red-300 tabular-nums"
+                        title="Tiempo esperando"
+                      >
+                        ⏱ {formatElapsed(incident.created_at, now)}
+                      </span>
+                    ) : (
+                      <span className="ml-auto text-xs text-slate-500">
+                        {formatAgo(incident.created_at, now)}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-1 line-clamp-2 text-sm text-slate-100">{incident.text}</p>
                   <div className="mt-1 flex items-center gap-2 text-xs">
@@ -82,6 +102,7 @@ export function IncidentQueue({
                     <span className={`ml-auto font-medium ${PHASE_STYLE[phase]}`}>
                       {PHASE_LABEL[phase]}
                       {phase === 'uncovered' ? ` (${incident.uncovered})` : ''}
+                      {eta && phase !== 'on_scene' ? ` · ${eta}` : ''}
                     </span>
                   </div>
                 </button>

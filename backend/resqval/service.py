@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import secrets
 import sqlite3
 import threading
@@ -20,6 +21,7 @@ from resqval import commands as c
 from resqval import messages as msg
 from resqval.auth import CITIZEN, SALA, STAFF, Operator, hash_token
 from resqval.channels import Message
+from resqval.crowd import CELL_M, Crowd, ZoneStats
 from resqval.db import available_migrations, connect, migrate, schema_version
 from resqval.domain import (
     ACTIVE_ASSIGNMENT,
@@ -41,22 +43,28 @@ from resqval.domain import (
     next_status,
     not_found,
 )
-from resqval.festival import Festival
+from resqval.festival import Festival, Plan
 from resqval.schemas import (
     ActorOut,
     ApprovalOut,
     AssignmentOut,
     CandidateOut,
     Coverage,
+    CrowdAlertOut,
     EventOut,
     IncidentOut,
+    LiveOut,
+    QuickReportOut,
+    StaffLiveOut,
     StateOut,
     TelegramOut,
     TriageOut,
     TriagePreview,
+    ZoneLiveOut,
     ZoneOut,
 )
-from resqval.triage import SEVERITY_LABELS, ZoneRef, triage
+from resqval.simulator import Simulator
+from resqval.triage import QUICK_REPORTS, SEVERITY_LABELS, ZoneRef, triage
 
 log = logging.getLogger("resqval.service")
 
@@ -67,6 +75,9 @@ MAX_DELIVERY_ATTEMPTS = 8
 BACKUP_RETRY_SECONDS = 300
 COMMITTED = {AssignmentStatus.accepted, AssignmentStatus.en_route, AssignmentStatus.on_scene}
 RECENT_SECONDS = 12 * 3600
+OCCUPANCY_SECONDS = 60
+# Un punto a menos de esto de una zona se considera de esa zona (ruido del GPS, bordes).
+SNAP_DISTANCE_M = 15.0
 CLOSE_LABELS = {
     CloseReason.resolved: "resuelto",
     CloseReason.false_alarm: "falsa alarma",
@@ -109,7 +120,12 @@ class Service:
         self.conn = connect(db_path)
         self.lock = threading.RLock()
         self.clock = clock
+        self._configured_festival = festival
         self.festival = festival
+        self.demo_allowed = False
+        self.simulator: Simulator | None = None
+        self._last_occupancy = 0
+        self._live: tuple[float, int, LiveOut] | None = None
         in_memory = str(db_path) == ":memory:"
         self.backup_dir = backup_dir or (None if in_memory else Path(db_path).parent / "backups")
         self._last_backup_at = 0.0
@@ -117,13 +133,13 @@ class Service:
         with self.lock:
             existed = self._backup_before_migrating()
             migrate(self.conn)
-            self._sync_zones()
+            self.crowd = Crowd(festival, clock)
+            self._load_venue()
             self.revision = self._read_revision()
         if not existed:
             self._last_backup_revision = self.revision  # base nueva: nada que copiar aún
         if self.backup_dir is not None and (on_disk := bk.list_backups(self.backup_dir)):
             self._last_backup_at = on_disk[0].created_at
-        self._zone_refs = [ZoneRef(z.id, z.name, tuple(z.aliases)) for z in festival.zones]
         self.telegram = TelegramOut(enabled=False)
 
     def _backup_before_migrating(self) -> bool:
@@ -167,22 +183,104 @@ class Service:
     def _read_revision(self) -> int:
         return int(self.conn.execute("SELECT value FROM revision WHERE id = 1").fetchone()[0])
 
-    def _sync_zones(self) -> None:
+    # ------------------------------------------------------------------ recinto
+
+    @property
+    def plan(self) -> Plan:
+        return self.crowd.plan
+
+    def _load_venue(self) -> None:
+        """Recinto vigente: el importado desde la sala o, si no hay, el de la configuración."""
+        festival = self._configured_festival
+        row = self.conn.execute("SELECT document FROM venue WHERE id = 1").fetchone()
+        if row:
+            try:
+                festival = Festival.model_validate_json(row["document"])
+            except ValueError:
+                log.exception("El recinto guardado no es válido: se usa el de la configuración")
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.execute("UPDATE zones SET active = 0")
-            for position, zone in enumerate(self.festival.zones):
-                self.conn.execute(
-                    "INSERT INTO zones (id, name, kind, aliases, position, active)"
-                    " VALUES (?, ?, ?, ?, ?, 1)"
-                    " ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind,"
-                    " aliases = excluded.aliases, position = excluded.position, active = 1",
-                    (zone.id, zone.name, zone.kind, _json(zone.aliases), position),
-                )
+            self._write_zones(festival)
             self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
+        self._use_venue(festival)
+
+    def _use_venue(self, festival: Festival) -> None:
+        self.simulator = None
+        self.festival = festival
+        document = festival.model_dump_json()
+        self.venue_version = hashlib.sha256(document.encode()).hexdigest()[:12]
+        self._zone_refs = [ZoneRef(z.id, z.name, tuple(z.aliases)) for z in festival.zones]
+        self.crowd.set_plan(festival)
+        if festival.has_plan:
+            _ = self.crowd.plan.router  # se calcula ahora y no con el primer aviso
+        self._live = None
+        self._sync_devices()
+
+    def _write_zones(self, festival: Festival) -> None:
+        self.conn.execute("UPDATE zones SET active = 0")
+        for position, zone in enumerate(festival.zones):
+            self.conn.execute(
+                "INSERT INTO zones (id, name, kind, aliases, position, active)"
+                " VALUES (?, ?, ?, ?, ?, 1)"
+                " ON CONFLICT (id) DO UPDATE SET name = excluded.name, kind = excluded.kind,"
+                " aliases = excluded.aliases, position = excluded.position, active = 1",
+                (zone.id, zone.name, zone.kind, _json(zone.aliases), position),
+            )
+
+    def set_venue(self, festival: Festival, operator: Operator) -> None:
+        """Sustituye el recinto. No se permite dejar avisos abiertos en zonas que desaparecen."""
+        if not operator.is_director:
+            raise DomainError("director_required", "Solo dirección puede cambiar el recinto.", 403)
+        ids = {z.id for z in festival.zones}
+        with self.lock:
+            with self._tx() as now:
+                orphans = [
+                    row["id"]
+                    for row in self.conn.execute(
+                        "SELECT id, zone_id FROM incidents WHERE status = 'open'"
+                        " AND zone_id IS NOT NULL"
+                    )
+                    if row["zone_id"] not in ids
+                ]
+                if orphans:
+                    listed = ", ".join(f"#{i}" for i in orphans[:5])
+                    raise conflict(
+                        "venue_in_use",
+                        f"Hay avisos abiertos en zonas que no existen en el recinto nuevo"
+                        f" ({listed}). Ciérralos o cámbialos de zona antes.",
+                    )
+                self.conn.execute(
+                    "INSERT INTO venue (id, document, updated_by, updated_at) VALUES (1, ?, ?, ?)"
+                    " ON CONFLICT (id) DO UPDATE SET document = excluded.document,"
+                    " updated_by = excluded.updated_by, updated_at = excluded.updated_at",
+                    (festival.model_dump_json(), operator.name, now),
+                )
+                self._write_zones(festival)
+                self.conn.execute(
+                    "UPDATE actors SET zone_id = NULL, version = version + 1, updated_at = ?"
+                    " WHERE zone_id IN (SELECT id FROM zones WHERE active = 0)",
+                    (now,),
+                )
+                # Los puntos del plano anterior no valen en el nuevo; la zona se conserva.
+                self.conn.execute(
+                    "UPDATE incidents SET pos_x = NULL, pos_y = NULL, pos_level = NULL"
+                    " WHERE pos_x IS NOT NULL"
+                )
+                self._event(
+                    now,
+                    operator,
+                    "venue.changed",
+                    None,
+                    f"Recinto: {festival.name} ({len(festival.zones)} zonas)",
+                )
+            self._use_venue(festival)
+
+    def _sync_devices(self) -> None:
+        rows = self.conn.execute("SELECT id, device_id FROM actors WHERE device_id IS NOT NULL")
+        self.crowd.set_staff_devices({r["device_id"]: r["id"] for r in rows})
 
     def ping(self) -> int:
         with self.lock:
@@ -272,10 +370,221 @@ class Service:
     def maintain(self) -> bool:
         """Caduca ofertas y aprobaciones, envía recordatorios y purga. True si cambió algo."""
         before = self.revision
+        changes = self.crowd.tick()
         with self._tx() as now:
             self._expire(now)
+            if self.simulator is None:  # lo simulado no se mezcla con el registro del evento
+                for zone, started in changes:
+                    self._crowd_event(zone, started, now)
             self.conn.execute("DELETE FROM telegram_updates WHERE at < ?", (now - 2 * 86400,))
         return self.revision != before
+
+    def _crowd_event(self, zone: ZoneStats, started: bool, now: float) -> None:
+        name = self.festival.zone_name(zone.id)
+        if not started:
+            self._event(now, None, "crowd.cleared", None, f"{name}: la densidad vuelve a bajar")
+            return
+        level = "CRÍTICA" if zone.status == "critical" else "alta"
+        check = " Valor imposible: comprobar en persona." if zone.implausible else ""
+        summary = f"Densidad {level} en {name}: {zone.peak:.1f} personas/m², {zone.count} personas."
+        self._event(now, None, "crowd.alarm", None, summary + check)
+
+    def record_occupancy(self) -> bool:
+        """Guarda el aforo por zona una vez por minuto (solo totales, y nunca lo simulado)."""
+        now = self.clock()
+        minute = int(now // OCCUPANCY_SECONDS) * OCCUPANCY_SECONDS
+        if self.simulator is not None or minute <= self._last_occupancy:
+            return False
+        view = self.crowd.view()
+        rows = [(minute, z.id, z.count, z.peak) for z in view.zones if z.count]
+        self._last_occupancy = minute
+        if not rows:
+            return False
+        with self.lock:  # sin subir la revisión: la sala no tiene que recargar por esto
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO occupancy (at, zone_id, people, peak_density)"
+                " VALUES (?, ?, ?, ?)",
+                rows,
+            )
+        return True
+
+    def occupancy_rows(self) -> list[tuple[int, str, str, int, float]]:
+        with self.lock:
+            return [
+                tuple(r)
+                for r in self.conn.execute(
+                    "SELECT o.at, o.zone_id, COALESCE(z.name, o.zone_id), o.people, o.peak_density"
+                    " FROM occupancy o LEFT JOIN zones z ON z.id = o.zone_id"
+                    " ORDER BY o.at, z.position"
+                )
+            ]
+
+    # --- demostración
+
+    def start_simulation(self, people: int) -> None:
+        if not self.demo_allowed:
+            raise DomainError("demo_disabled", "La demostración está desactivada.", 403)
+        if not self.festival.has_plan:
+            raise conflict("no_plan", "Este recinto no tiene plano: impórtalo antes.")
+        now = self.clock()
+        with self.lock:
+            if self.simulator is None and now - self.crowd.last_real_at < 120:
+                raise conflict("real_data", "Están llegando datos reales: no se pueden simular.")
+            self.crowd.clear_simulation()
+            self.simulator = Simulator(self.festival, self.plan, people, now)
+            self._live = None
+
+    def stop_simulation(self) -> None:
+        with self.lock:
+            if self.simulator is not None:
+                self.simulator = None
+                self.crowd.clear_simulation()
+                self._live = None
+
+    def simulate(self) -> None:
+        """Un paso de la demostración. Si llegan datos reales, se retira sola."""
+        sim = self.simulator
+        if sim is None:
+            return
+        if self.crowd.last_real_at > sim.started:
+            log.warning("Llegan datos reales: se detiene la simulación")
+            self.stop_simulation()
+            return
+        with self.lock:
+            active = {
+                r["actor_id"]: r
+                for r in self.conn.execute(
+                    "SELECT a.actor_id, i.* FROM assignments a JOIN incidents i"
+                    " ON i.id = a.incident_id WHERE a.status IN ('accepted','en_route','on_scene')"
+                )
+            }
+            actors = self.conn.execute("SELECT id, zone_id, available FROM actors").fetchall()
+        staff = {
+            a["id"]: (
+                a["zone_id"],
+                self._incident_target(active[a["id"]]) if a["id"] in active else None,
+            )
+            for a in actors
+            if a["available"] or a["id"] in active
+        }
+        now = self.clock()
+        readings = sim.step(now, staff)
+        if self.simulator is not sim:
+            return  # la pararon mientras se calculaba el paso
+        self.crowd.ingest(readings, source="simulation")
+        for actor_id, reading in sim.staff_readings(now).items():
+            self.crowd.ingest_staff(actor_id, reading, "simulation")
+
+    # --- posición y tiempos de llegada
+
+    def _incident_target(self, inc: sqlite3.Row) -> tuple[float, float, int, str | None] | None:
+        """Punto al que hay que acudir: el marcado en el plano o el centro de la zona."""
+        if inc["pos_x"] is not None:
+            x, y, level = inc["pos_x"], inc["pos_y"], inc["pos_level"]
+            zone, gap = self.plan.nearest(x, y, level)
+            return x, y, level, zone if gap <= SNAP_DISTANCE_M else None
+        zone_area = self.plan.by_id.get(inc["zone_id"] or "")
+        return (*zone_area.anchor, zone_area.level, zone_area.id) if zone_area else None
+
+    def _arrival(self, inc: sqlite3.Row) -> Callable[[int, str | None], tuple[int, str] | None]:
+        """Función (persona, zona habitual) → (segundos, origen del dato) para este aviso."""
+        target = self._incident_target(inc)
+        if target is None:
+            return lambda actor_id, zone_id: None
+        densities = self.crowd.densities()
+        field = self.plan.router.field(*target, density=lambda z: densities.get(z, 0.0))
+
+        def seconds(actor_id: int, zone_id: str | None) -> tuple[int, str] | None:
+            pos = self.crowd.staff_position(actor_id)
+            if pos is not None:
+                return round(field.seconds(pos.x, pos.y, pos.level, pos.zone_id)), "live"
+            home = self.plan.by_id.get(zone_id or "")
+            if home is None:
+                return None
+            return round(field.seconds(*home.anchor, home.level, home.id)), "zone"
+
+        return seconds
+
+    def _free_actors(
+        self, inc: sqlite3.Row, role: Role, *, telegram_only: bool = False
+    ) -> list[sqlite3.Row]:
+        """Personal libre con ese rol que no ha tenido ya este aviso; primero quien antes llega."""
+        arrival = self._arrival(inc)
+        rows = [
+            a
+            for a in self.conn.execute(
+                "SELECT * FROM actors ac WHERE ac.available = 1"
+                + (" AND ac.telegram_chat_id IS NOT NULL" if telegram_only else "")
+                + f" AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.actor_id = ac.id"
+                f"   AND (a.status IN {ACTIVE_SQL} OR a.incident_id = ?))"
+                " ORDER BY ac.name COLLATE NOCASE",
+                (inc["id"],),
+            ).fetchall()
+            if role.value in json.loads(a["roles"])
+        ]
+
+        def rank(a: sqlite3.Row) -> tuple[float, bool]:
+            eta = arrival(a["id"], a["zone_id"])
+            other_zone = inc["zone_id"] is None or a["zone_id"] != inc["zone_id"]
+            return (eta[0] if eta else math.inf, other_zone)
+
+        return sorted(rows, key=rank)
+
+    def _dispatch(self, incident_id: int, op: Operator, now: float) -> int:
+        """Ofrece cada hueco sin cubrir a la persona libre que antes llega. Cuántas ofreció."""
+        offered = 0
+        needs = json.loads(self._incident(incident_id)["needs"])
+        for name, needed in needs.items():
+            role = Role(name)
+            for _ in range(needed - self._covering(incident_id, role)):
+                inc = self._incident(incident_id)
+                free = self._free_actors(inc, role)
+                if not free:
+                    break
+                eta = self._arrival(inc)(free[0]["id"], free[0]["zone_id"])
+                self._insert_offer(incident_id, free[0], role, now, None, auto=False)
+                about = f", a ~{max(1, round(eta[0] / 60))} min" if eta else ""
+                via = " por Telegram" if free[0]["telegram_chat_id"] is not None else ""
+                self._event(
+                    now,
+                    op,
+                    "assignment.offered",
+                    incident_id,
+                    f"Tarea ofrecida a {free[0]['name']} ({ROLE_LABELS[role]}{about}){via}",
+                )
+                offered += 1
+        return offered
+
+    def _covering(self, incident_id: int, role: Role) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM assignments WHERE incident_id = ? AND role = ?"
+            f" AND status IN {COVERING_SQL}",
+            (incident_id, role.value),
+        ).fetchone()[0]
+
+    def _plan_point(
+        self, x: float | None, y: float | None, level: int | None
+    ) -> tuple[float, float, int, str | None] | None:
+        """Valida un punto del plano y le busca zona."""
+        if x is None and y is None:
+            return None
+        if x is None or y is None:
+            raise DomainError("invalid_location", "Falta una coordenada del punto en el plano.")
+        level = self.plan.ground if level is None else level
+        zone, gap = self.plan.nearest(x, y, level)
+        if zone is None:
+            raise DomainError("invalid_location", "Ese punto no está en el plano del recinto.")
+        return round(x, 1), round(y, 1), level, zone if gap <= SNAP_DISTANCE_M else None
+
+    def _geo_point(self, lat: float, lon: float) -> tuple[float, float, int, str] | None:
+        """Latitud/longitud → punto del plano, si el recinto está georreferenciado y cae en él."""
+        if self.plan.georef is None:
+            return None
+        x, y = self.plan.georef.to_xy(lat, lon)
+        zone, gap = self.plan.nearest(x, y, self.plan.ground)
+        if zone is None or gap > SNAP_DISTANCE_M:
+            return None
+        return round(x, 1), round(y, 1), self.plan.ground, zone
 
     # --- permisos según el autor
 
@@ -285,7 +594,8 @@ class Service:
             return
         denied = DomainError("forbidden", "No tienes permiso para esa acción.", 403)
         if isinstance(cmd, c.CreateIncident):
-            if any(v is not None for v in (cmd.category, cmd.severity, cmd.life_threat, cmd.needs)):
+            fixed = (cmd.category, cmd.severity, cmd.life_threat, cmd.needs)
+            if cmd.dispatch or any(v is not None for v in fixed):
                 raise denied
             return
         if op.kind == CITIZEN:
@@ -333,7 +643,7 @@ class Service:
                     "actor_id",
                     "expected_version",
                 }
-                if cmd.actor_id == op.actor_id and touched <= {"available"}:
+                if cmd.actor_id == op.actor_id and touched <= {"available", "zone_id"}:
                     return
             elif isinstance(cmd, c.UnlinkTelegram):
                 if cmd.actor_id == op.actor_id:
@@ -348,7 +658,8 @@ class Service:
     def _cmd_create_incident(self, cmd: c.CreateIncident, op: Operator, now: float) -> dict:
         self._check_zone(cmd.zone_id)
         proposal = triage(f"{cmd.text} {cmd.location_detail}", self._zone_refs)
-        zone_id = cmd.zone_id or proposal.zone_id
+        point = self._plan_point(cmd.x, cmd.y, cmd.level)
+        zone_id = cmd.zone_id or (point[3] if point else None) or proposal.zone_id
         category = cmd.category or proposal.category
         needs = cmd.needs if cmd.needs is not None else proposal.needs
         severity = cmd.severity or proposal.severity
@@ -367,8 +678,8 @@ class Service:
         cur = self.conn.execute(
             "INSERT INTO incidents (text, zone_id, location_detail, category, severity,"
             " life_threat, needs, triage, status, reporter, source, reporter_chat_id,"
-            " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)",
+            " pos_x, pos_y, pos_level, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 cmd.text.strip(),
                 zone_id,
@@ -381,6 +692,7 @@ class Service:
                 reporter,
                 source,
                 op.chat_id if op.kind == CITIZEN else None,
+                *(point[:3] if point else (None, None, None)),
                 now,
                 now,
             ),
@@ -395,6 +707,8 @@ class Service:
             iid,
             f"Aviso #{iid}{via} ({category.value}, gravedad {SEVERITY_LABELS[severity]}{vital})",
         )
+        if cmd.dispatch:
+            return {"incident_id": iid, "offered": self._dispatch(iid, op, now)}
         return {"incident_id": iid}
 
     def _cmd_update_incident(self, cmd: c.UpdateIncident, op: Operator, now: float) -> dict:
@@ -418,8 +732,19 @@ class Service:
         if cmd.latitude is not None and cmd.longitude is not None:
             changes["latitude"] = cmd.latitude
             changes["longitude"] = cmd.longitude
+            if (found := self._geo_point(cmd.latitude, cmd.longitude)) is not None:
+                changes["pos_x"], changes["pos_y"], changes["pos_level"], zone = found
+                if inc["zone_id"] is None:
+                    changes.setdefault("zone_id", zone)
         elif (cmd.latitude is None) != (cmd.longitude is None):
             raise DomainError("invalid_location", "Faltan la latitud o la longitud.")
+        if (point := self._plan_point(cmd.x, cmd.y, cmd.level)) is not None:
+            changes["pos_x"], changes["pos_y"], changes["pos_level"], zone = point
+            if zone is not None and cmd.zone_id is None:
+                changes["zone_id"] = zone
+        elif changes.get("zone_id", inc["zone_id"]) != inc["zone_id"] and "pos_x" not in changes:
+            # El punto marcado era de la zona anterior.
+            changes |= {"pos_x": None, "pos_y": None, "pos_level": None}
         # Con riesgo vital la gravedad es siempre crítica.
         if changes.get("life_threat", inc["life_threat"]):
             changes["severity"] = 4
@@ -434,6 +759,9 @@ class Service:
         if "latitude" in changes or "longitude" in changes:
             changes.pop("longitude", None)
             changes["latitude"] = (cmd.latitude, cmd.longitude)
+        moved = [changes.pop(k) for k in ("pos_x", "pos_y", "pos_level") if k in changes]
+        if any(v is not None for v in moved):
+            changes["position"] = True
         described = ", ".join(self._describe_change(k, v) for k, v in changes.items())
         why = f" — {cmd.reason.strip()}" if cmd.reason.strip() else ""
         self._event(now, op, "incident.updated", inc["id"], f"Cambio: {described}{why}")
@@ -496,12 +824,25 @@ class Service:
     def _cmd_create_actor(self, cmd: c.CreateActor, op: Operator, now: float) -> dict:
         self._check_zone(cmd.zone_id)
         roles = sorted({r.value for r in cmd.roles})
+        device = cmd.device_id or None
+        self._check_device(device, None)
         cur = self.conn.execute(
-            "INSERT INTO actors (name, roles, zone_id, phone, available, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (cmd.name.strip(), _json(roles), cmd.zone_id, cmd.phone, int(cmd.available), now, now),
+            "INSERT INTO actors (name, roles, zone_id, phone, device_id, available, created_at,"
+            " updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                cmd.name.strip(),
+                _json(roles),
+                cmd.zone_id,
+                cmd.phone,
+                device,
+                int(cmd.available),
+                now,
+                now,
+            ),
         )
         aid = int(cur.lastrowid or 0)
+        if device:
+            self._sync_devices()
         labels = ", ".join(ROLE_LABELS[Role(r)] for r in roles)
         self._event(now, op, "actor.created", None, f"Alta de {cmd.name.strip()} ({labels})")
         return {"actor_id": aid}
@@ -520,6 +861,9 @@ class Service:
             changes["zone_id"] = cmd.zone_id
         if cmd.phone is not None:
             changes["phone"] = cmd.phone or None
+        if cmd.device_id is not None:
+            changes["device_id"] = cmd.device_id or None
+            self._check_device(changes["device_id"], actor["id"])
         if cmd.available is not None:
             changes["available"] = int(cmd.available)
         changes = {k: v for k, v in changes.items() if actor[k] != v}
@@ -530,12 +874,24 @@ class Service:
             f"UPDATE actors SET {sets}, version = version + 1, updated_at = ? WHERE id = ?",
             (*changes.values(), now, actor["id"]),
         )
+        if "device_id" in changes:
+            self.crowd.forget_staff(actor["id"])
+            self._sync_devices()
         if "available" in changes:
             state = "disponible" if changes["available"] else "no disponible"
             self._event(now, op, "actor.availability", None, f"{actor['name']}: {state}")
         if set(changes) - {"available"}:
             self._event(now, op, "actor.updated", None, f"Datos de {actor['name']} actualizados")
         return {"actor_id": actor["id"]}
+
+    def _check_device(self, device: str | None, actor_id: int | None) -> None:
+        if device is None:
+            return
+        row = self.conn.execute(
+            "SELECT id, name FROM actors WHERE device_id = ?", (device,)
+        ).fetchone()
+        if row and row["id"] != actor_id:
+            raise conflict("device_in_use", f"Ese pase ya lo lleva {row['name']}.")
 
     def _cmd_invite_actor(self, cmd: c.InviteActor, op: Operator, now: float) -> dict:
         actor = self._actor(cmd.actor_id)
@@ -611,6 +967,13 @@ class Service:
             f"Tarea ofrecida a {actor['name']} ({ROLE_LABELS[cmd.role]}){via}",
         )
         return {"incident_id": inc["id"], "assignment_id": asg_id, "actor_id": actor["id"]}
+
+    def _cmd_offer_nearest(self, cmd: c.OfferNearest, op: Operator, now: float) -> dict:
+        self._incident(cmd.incident_id, must_be_open=True)
+        offered = self._dispatch(cmd.incident_id, op, now)
+        if not offered:
+            raise conflict("nobody_free", "No hay nadie libre con el rol que falta.")
+        return {"incident_id": cmd.incident_id, "offered": offered}
 
     def _insert_offer(
         self,
@@ -836,26 +1199,9 @@ class Service:
         if inc is None or inc["status"] != "open":
             return
         needed = json.loads(inc["needs"]).get(role.value, 0)
-        active = self.conn.execute(
-            "SELECT COUNT(*) FROM assignments WHERE incident_id = ? AND role = ?"
-            f" AND status IN {COVERING_SQL}",
-            (inc["id"], role.value),
-        ).fetchone()[0]
-        if active >= needed:
+        if self._covering(inc["id"], role) >= needed:
             return
-        candidates = [
-            a
-            for a in self.conn.execute(
-                "SELECT * FROM actors ac WHERE ac.available = 1"
-                " AND ac.telegram_chat_id IS NOT NULL"
-                f" AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.actor_id = ac.id"
-                f"   AND (a.status IN {ACTIVE_SQL} OR a.incident_id = ?))"
-                " ORDER BY ac.name COLLATE NOCASE",
-                (inc["id"],),
-            ).fetchall()
-            if role.value in json.loads(a["roles"])
-        ]
-        candidates.sort(key=lambda a: inc["zone_id"] is None or a["zone_id"] != inc["zone_id"])
+        candidates = self._free_actors(inc, role, telegram_only=True)
         if not candidates:
             # El teléfono solo sirve para quien no contestó; quien dijo «no puedo» ya respondió.
             who = self.conn.execute(
@@ -1045,6 +1391,8 @@ class Service:
             return "necesidades " + (", ".join(parts) or "ninguna")
         if key == "location_detail":
             return f"ubicación «{value}»"
+        if key == "position":
+            return "punto marcado en el plano"
         if key == "latitude":
             return f"coordenadas {value[0]:.5f}, {value[1]:.5f}"
         return key
@@ -1137,7 +1485,7 @@ class Service:
                 source.close()
             self.conn.execute("PRAGMA journal_mode = WAL")
             migrate(self.conn)
-            self._sync_zones()
+            self._load_venue()
             with self._tx() as now:
                 self.conn.execute("DELETE FROM sessions")
                 self.conn.executemany(
@@ -1320,6 +1668,11 @@ class Service:
             revision=revision,
             server_time=now,
             festival=self.festival.name,
+            venue_version=self.venue_version,
+            demo_allowed=self.demo_allowed,
+            quick_reports=[
+                QuickReportOut(key=q.key, label=q.label, text=q.text) for q in QUICK_REPORTS
+            ],
             telegram=telegram,
             zones=[ZoneOut(id=z["id"], name=z["name"], kind=z["kind"]) for z in zones],
             actors=[
@@ -1329,6 +1682,7 @@ class Service:
                     roles=json.loads(a["roles"]),
                     zone_id=a["zone_id"],
                     phone=a["phone"],
+                    device_id=a["device_id"],
                     available=bool(a["available"]),
                     active_assignment_id=active_by_actor.get(a["id"]),
                     telegram_linked=a["telegram_chat_id"] is not None,
@@ -1385,6 +1739,9 @@ class Service:
             reporter_on_telegram=row["reporter_chat_id"] is not None,
             latitude=row["latitude"],
             longitude=row["longitude"],
+            x=row["pos_x"],
+            y=row["pos_y"],
+            level=row["pos_level"],
             version=row["version"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -1420,6 +1777,8 @@ class Service:
             for role, cov in incident.coverage.items()
             if cov.needed - cov.offered - cov.committed - cov.done > 0
         }
+        with self.lock:
+            arrival = self._arrival(self._incident(incident_id))
         result: list[CandidateOut] = []
         for actor in state.actors:
             if not actor.available or actor.active_assignment_id is not None:
@@ -1427,6 +1786,7 @@ class Service:
             for role in actor.roles:
                 if role in missing:
                     same = incident.zone_id is not None and actor.zone_id == incident.zone_id
+                    eta = arrival(actor.id, actor.zone_id)
                     result.append(
                         CandidateOut(
                             actor_id=actor.id,
@@ -1434,10 +1794,131 @@ class Service:
                             role=role,
                             zone_id=actor.zone_id,
                             same_zone=same,
+                            eta_seconds=eta[0] if eta else None,
+                            eta_source=eta[1] if eta else None,  # type: ignore[arg-type]
                         )
                     )
-        result.sort(key=lambda x: (not x.same_zone, x.role.value, x.name.lower()))
+        result.sort(
+            key=lambda x: (
+                math.inf if x.eta_seconds is None else x.eta_seconds,
+                not x.same_zone,
+                x.role.value,
+                x.name.lower(),
+            )
+        )
         return result
+
+    def live(self) -> LiveOut:
+        """Público, personal en el plano y alertas. Se comparte entre operadores (1 s)."""
+        now = self.clock()
+        cached = self._live
+        if cached and cached[1] == self.revision and 0 <= now - cached[0] < 1.0:
+            return cached[2]
+        view = self.crowd.view()
+        with self.lock:
+            revision = self.revision
+            actors = self.conn.execute("SELECT id, zone_id, available FROM actors").fetchall()
+            tasks = {
+                r["actor_id"]: r
+                for r in self.conn.execute(
+                    "SELECT a.actor_id, a.status AS task_status, i.* FROM assignments a"
+                    f" JOIN incidents i ON i.id = a.incident_id WHERE a.status IN {ACTIVE_SQL}"
+                )
+            }
+            arrivals: dict[int, Callable[[int, str | None], tuple[int, str] | None]] = {}
+            staff = []
+            for a in actors:
+                task = tasks.get(a["id"])
+                if not a["available"] and task is None:
+                    continue
+                spot = self._staff_spot(a["id"], a["zone_id"])
+                if spot is None:
+                    continue
+                eta = None
+                if task is not None and task["task_status"] in ("offered", "accepted", "en_route"):
+                    if task["id"] not in arrivals:
+                        arrivals[task["id"]] = self._arrival(task)
+                    eta = arrivals[task["id"]](a["id"], a["zone_id"])
+                staff.append(
+                    StaffLiveOut(
+                        actor_id=a["id"],
+                        **spot,
+                        incident_id=task["id"] if task is not None else None,
+                        eta_seconds=eta[0] if eta else None,
+                    )
+                )
+        result = LiveOut(
+            at=now,
+            simulated=self.simulator is not None,
+            people=view.total,
+            outside=view.outside,
+            zones=[
+                ZoneLiveOut(**{k: getattr(z, k) for k in ZoneLiveOut.model_fields})
+                for z in view.zones
+            ],
+            cell_size=CELL_M,
+            cells=view.cells,
+            staff=staff,
+            alerts=self._crowd_alerts(view.zones),
+            history=view.history,
+            quality=view.counters,
+            silent=view.silent,
+        )
+        self._live = (now, revision, result)
+        return result
+
+    def _staff_spot(self, actor_id: int, zone_id: str | None) -> dict[str, Any] | None:
+        pos = self.crowd.staff_position(actor_id)
+        if pos is not None:
+            return {
+                "x": round(pos.x, 1),
+                "y": round(pos.y, 1),
+                "level": pos.level,
+                "zone_id": pos.zone_id,
+                "source": "outside" if pos.outside else "live",
+                "at": pos.at,
+            }
+        home = self.plan.by_id.get(zone_id or "")
+        if home is None:
+            return None
+        x, y = home.anchor
+        return {
+            "x": round(x, 1),
+            "y": round(y, 1),
+            "level": home.level,
+            "zone_id": home.id,
+            "source": "zone",
+            "at": None,
+        }
+
+    def _crowd_alerts(self, zones: list[ZoneStats]) -> list[CrowdAlertOut]:
+        alarms = self.crowd.alarms()
+        high = self.festival.density_limits[1]
+        alerts = []
+        for z in zones:
+            alarm = alarms.get(z.id)
+            kind = None
+            if alarm is not None:
+                kind = "density" if z.peak >= high or not z.capacity_ratio else "capacity"
+                status, since = alarm.status, alarm.since
+            elif z.minutes_to_limit is not None or z.status in ("high", "critical"):
+                # Previsión, o límite recién superado mientras la alarma confirma que se mantiene.
+                kind, status, since = "forecast", "dense", self.clock()
+            if kind is not None:
+                alerts.append(
+                    CrowdAlertOut(
+                        zone_id=z.id,
+                        kind=kind,  # type: ignore[arg-type]
+                        status=status,  # type: ignore[arg-type]
+                        since=since,
+                        count=z.count,
+                        peak=z.peak,
+                        minutes_to_limit=z.minutes_to_limit,
+                        implausible=z.implausible,
+                    )
+                )
+        order = {"critical": 0, "high": 1, "dense": 2}
+        return sorted(alerts, key=lambda a: (order[a.status], -a.peak))
 
 
 class Unit:

@@ -552,3 +552,111 @@ def test_messages_to_one_chat_keep_their_order(service: Service, clock: Clock) -
     clock.advance(5)
     deliver(service, channel)
     assert [s.message.text for s in channel.to(CIUDADANO)] == ["m0", "m1", "m2"]
+
+
+# ---------------------------------------------------------------- QR de sector y ubicación en vivo
+
+
+def test_qr_makes_a_report_with_one_tap(service: Service) -> None:
+    bot = Bot(service)
+    bot.handle(message(700, "/start z-banos"))
+    card = pending(service, 700)[-1]["message"]
+    assert "Baños" in card.text
+    tap = next(b.data for row in card.buttons for b in row if "inconsciente" in b.data)
+    assert len(tap.encode()) <= 64
+    answer = bot.handle(button(700, tap))
+    inc = service.snapshot().incidents[0]
+    assert inc.zone_id == "banos" and inc.life_threat and answer and f"#{inc.id}" in answer.text
+    # Un segundo toque nervioso no duplica el aviso.
+    bot.handle(button(700, tap))
+    assert len(service.snapshot().incidents) == 1
+
+
+def test_qr_zone_applies_to_free_text_unless_it_names_another(service: Service) -> None:
+    bot = Bot(service)
+    bot.handle(message(701, "/start z-banos"))
+    bot.handle(message(701, "Hay una pelea"))
+    bot.handle(message(701, "/start z-banos"))
+    bot.handle(message(701, "Fuego en la zona VIP"))
+    zones = [i.zone_id for i in sorted(service.snapshot().incidents, key=lambda i: i.id)]
+    assert zones == ["banos", "vip"]
+
+
+def test_qr_of_another_venue_is_harmless(service: Service) -> None:
+    bot = Bot(service)
+    bot.handle(message(702, "/start z-luna"))
+    answer = bot.handle(button(702, "q:luna:fuego"))
+    assert answer and service.snapshot().incidents == []
+
+
+def test_big_venue_asks_for_the_sector_by_text(service: Service) -> None:
+    from conftest import DIRECTOR
+
+    from resqval.venue_build import sample_stadium
+
+    service.set_venue(sample_stadium(), DIRECTOR)
+    bot = Bot(service)
+    bot.handle(message(703, "Una chica se ha desmayado"))
+    ask = pending(service, 703)[-1]["message"]
+    assert ask.buttons == [] and "sector" in ask.text.lower()
+    bot.handle(message(703, "estoy en el sector 212"))
+    assert service.snapshot().incidents[0].zone_id == "sector_212"
+
+
+def _georeferenced(service: Service) -> None:
+    from conftest import DIRECTOR
+
+    data = service.festival.model_dump()
+    data["georef"] = {"lat": 40.4, "lon": -3.7}
+    service.set_venue(type(service.festival).model_validate(data), DIRECTOR)
+
+
+def _live(chat_id: int, t: float, x: float, y: float, service: Service, *, edit: bool) -> dict:
+    lat, lon = service.plan.georef.to_latlon(x, y)
+    m = {
+        "message_id": 5,
+        "chat": {"id": chat_id, "type": "private"},
+        "from": {"id": chat_id, "first_name": "Marta"},
+        "date": t,
+        "location": {"latitude": lat, "longitude": lon, "live_period": 3600},
+    }
+    if edit:
+        return {"update_id": next(_updates), "edited_message": {**m, "edit_date": t}}
+    return {"update_id": next(_updates), "message": m}
+
+
+def test_live_location_places_staff_without_touching_the_database(
+    service: Service, clock: Clock
+) -> None:
+    _georeferenced(service)
+    bot = Bot(service)
+    actor_id = service.execute(
+        c.CreateActor(command_id=cid(), name="Marta", roles=[Role.sanitario]), OPERATOR
+    ).actor_id
+    service.execute(c.InviteActor(command_id=cid(), actor_id=actor_id), OPERATOR)
+    code = service.snapshot().actors[0].invite_code
+    bot.handle(message(800, f"/start {code}"))
+    bot.handle(_live(800, clock(), 150, 100, service, edit=False))
+    assert "plano" in pending(service, 800)[-1]["message"].text
+
+    revision = service.revision
+    clock.advance(20)
+    bot.handle(_live(800, clock(), 160, 110, service, edit=True))
+    assert service.revision == revision
+    spot = service.live().staff[0]
+    assert (spot.source, spot.zone_id) == ("live", "pista")
+    assert (spot.x, spot.y) == pytest.approx((160, 110), abs=0.2)
+    # La ubicación en directo de un ciudadano no se sigue.
+    bot.handle(_live(801, clock(), 160, 110, service, edit=True))
+    assert len(service.live().staff) == 1 and service.live().people == 0
+
+
+def test_staff_checks_in_with_the_sector_qr(service: Service) -> None:
+    bot = Bot(service)
+    actor_id = service.execute(
+        c.CreateActor(command_id=cid(), name="Marta", roles=[Role.sanitario]), OPERATOR
+    ).actor_id
+    service.execute(c.InviteActor(command_id=cid(), actor_id=actor_id), OPERATOR)
+    bot.handle(message(802, f"/start {service.snapshot().actors[0].invite_code}"))
+    bot.handle(message(802, "/start z-vip"))
+    assert service.snapshot().actors[0].zone_id == "vip"

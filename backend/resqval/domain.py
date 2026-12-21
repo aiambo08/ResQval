@@ -172,5 +172,7 @@ TELEGRAM_OFFER_TTL_SECONDS = 90
 INVITE_TTL_SECONDS = 48 * 3600
 # Un ciudadano que vuelve a escribir en este plazo amplía su último aviso abierto.
 CITIZEN_FOLLOWUP_SECONDS = 10 * 60
+# Tras leer el QR de un sector, lo que escriba en este plazo se sitúa allí.
+QR_ZONE_SECONDS = 30 * 60
 # Límite de avisos nuevos por chat de ciudadano y hora (contra el abuso).
 CITIZEN_MAX_REPORTS_PER_HOUR = 5

@@ -4,23 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import csv
 import hmac
+import io
+import json
 import logging
 import secrets
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from resqval import __version__
+from resqval import __version__, osm, venue_build
 from resqval import backup as bk
 from resqval.auth import COOKIE_NAME, Operator, find_operator, invalid_credentials, parse_operators
 from resqval.bot import Bot
@@ -28,11 +32,15 @@ from resqval.commands import Command, CommandResult
 from resqval.config import Settings, get_settings
 from resqval.db import available_migrations
 from resqval.domain import DomainError
-from resqval.festival import load_festival
+from resqval.festival import Festival, VenueOut, load_festival
 from resqval.schemas import (
     BackupOut,
     CandidateOut,
+    DemoIn,
     ErrorOut,
+    IngestIn,
+    IngestOut,
+    LiveOut,
     LoginIn,
     RestoreOut,
     SessionOut,
@@ -40,6 +48,7 @@ from resqval.schemas import (
     TelegramOut,
     TriageIn,
     TriagePreview,
+    VenueSourceIn,
 )
 from resqval.service import Service
 from resqval.worker import WEBHOOK_PATH, TelegramRuntime
@@ -53,6 +62,8 @@ MAINTENANCE_SECONDS = 2.0
 STREAM_POLL_SECONDS = 0.5
 STREAM_KEEPALIVE_SECONDS = 15.0
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+MAX_INGEST_BYTES = 4 * 1024 * 1024
+SIMULATION_SECONDS = 1.0
 
 ERRORS = {401: {"model": ErrorOut}, 403: {"model": ErrorOut}, 409: {"model": ErrorOut}}
 
@@ -102,6 +113,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         service = Service(
             settings.db_path, load_festival(settings.festival_path), backup_dir=settings.backup_dir
         )
+        service.demo_allowed = settings.demo_allowed
         bot = Bot(service)
         app.state.service = service
         app.state.bot = bot
@@ -113,6 +125,7 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             if background
             else None
         )
+        demo = asyncio.create_task(_simulation_loop(service)) if background else None
         runtime = None
         if background and settings.telegram_enabled:
             runtime = TelegramRuntime(settings, service, bot)
@@ -122,10 +135,10 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
         finally:
             if runtime:
                 await runtime.stop()
-            if task:
-                task.cancel()
+            for running in filter(None, (task, demo)):
+                running.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
-                    await task
+                    await running
             service.close()
 
     app = FastAPI(
@@ -263,12 +276,116 @@ def create_app(settings: Settings | None = None, *, background: bool = True) -> 
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    # ------------------------------------------------------------------ copias de seguridad
+    @app.get("/api/live", tags=["plano"], responses=ERRORS)
+    def live(_: OperatorDep, service: ServiceDep) -> LiveOut:
+        """Público, personal en el plano y alertas. La sala lo consulta cada 2 s."""
+        return service.live()
+
+    # ------------------------------------------------------------------ recinto
 
     def director(operator: Operator) -> Operator:
         if not operator.is_director:
-            raise DomainError("director_required", "Solo dirección gestiona las copias.", 403)
+            raise DomainError("director_required", "Solo dirección puede hacer eso.", 403)
         return operator
+
+    @app.get("/api/venue", tags=["plano"], responses=ERRORS)
+    def venue(_: OperatorDep, service: ServiceDep) -> VenueOut:
+        return VenueOut.of(service.festival)
+
+    @app.put("/api/venue", tags=["plano"], responses=ERRORS)
+    def set_venue(body: Festival, operator: OperatorDep, service: ServiceDep) -> VenueOut:
+        service.set_venue(body, director(operator))
+        return VenueOut.of(service.festival)
+
+    @app.post("/api/venue/preview", tags=["plano"], responses=ERRORS)
+    async def preview_venue(body: VenueSourceIn, operator: OperatorDep) -> VenueOut:
+        """Interpreta un origen (ejemplo, fichero u OpenStreetMap) sin aplicar nada."""
+        director(operator)
+        if body.source == "sample":
+            sample = venue_build.sample_stadium if body.sample == "estadio" else load_festival
+            return VenueOut.of(await run_in_threadpool(sample))
+        if body.source == "file":
+            parsed = await run_in_threadpool(venue_build.parse_venue, body.data, body.name)
+            return VenueOut.of(parsed)
+        if body.osm is None:
+            raise DomainError("invalid_venue", "Falta el recinto de OpenStreetMap.")
+        place = body.osm
+        elements = await osm.fetch_elements(place.bounds)
+        stadium = await run_in_threadpool(
+            lambda: venue_build.stadium_from_osm(
+                elements, place.osm_type, place.osm_id, tiers=body.tiers, sectors=body.sectors
+            )
+        )
+        return VenueOut.of(stadium)
+
+    @app.get("/api/venue/search", tags=["plano"], responses=ERRORS)
+    async def search_venue(
+        q: Annotated[str, Query(min_length=3, max_length=100)], operator: OperatorDep
+    ) -> list[osm.OsmPlace]:
+        """Busca un estadio o recinto por su nombre en OpenStreetMap."""
+        director(operator)
+        return await osm.search(q)
+
+    # ------------------------------------------------------------------ datos en vivo
+
+    @app.post("/api/ingest/positions", tags=["ingesta"], responses=ERRORS)
+    async def ingest(request: Request, service: ServiceDep) -> IngestOut:
+        """Lecturas de pases o sensores: `{"readings": [{"id", "t", "lat", "lon", …}]}`.
+
+        Autenticación propia (`Authorization: Bearer <RESQVAL_INGEST_TOKEN>`): la pasarela de
+        sensores no es un operador y no puede hacer nada más. Ver docs/INGESTA.md.
+        """
+        if not settings.ingest_token:
+            raise DomainError("ingest_disabled", "La ingesta no está activada.", 404)
+        header = request.headers.get("authorization", "")
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        if not hmac.compare_digest(token.encode(), settings.ingest_token.encode()):
+            raise DomainError("unauthenticated", "Token de ingesta incorrecto.", 401)
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_INGEST_BYTES:
+                raise DomainError("too_large", "El lote supera 4 MB: divídelo.", 413)
+
+        def process() -> dict[str, int]:
+            try:
+                batch = IngestIn.model_validate(json.loads(raw))
+            except ValueError:
+                raise DomainError(
+                    "invalid_request", "Se espera {readings: […]}, con 10 000 como máximo."
+                ) from None
+            return service.crowd.ingest(batch.readings)
+
+        return IngestOut(result=await run_in_threadpool(process))
+
+    @app.post("/api/demo", tags=["plano"], responses=ERRORS, status_code=204)
+    def demo(body: DemoIn, operator: OperatorDep, service: ServiceDep) -> Response:
+        """Arranca o para el público simulado (solo si la demostración está permitida)."""
+        director(operator)
+        if body.running:
+            service.start_simulation(body.people)
+        else:
+            service.stop_simulation()
+        return Response(status_code=204)
+
+    @app.get("/api/occupancy.csv", tags=["plano"], responses=ERRORS)
+    def occupancy(_: OperatorDep, service: ServiceDep) -> Response:
+        """Aforo por zona y minuto, para analizarlo después del evento."""
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["hora_utc", "zona_id", "zona", "personas", "densidad_pico_m2"])
+        for at, zone_id, name, people, peak in service.occupancy_rows():
+            # Una hoja de cálculo ejecutaría como fórmula un nombre que empiece por «=».
+            safe = f"'{name}" if name[:1] in "=+-@" else name
+            when = datetime.fromtimestamp(at, UTC).isoformat()
+            writer.writerow([when, zone_id, safe, people, peak])
+        return Response(
+            "\ufeff" + out.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="aforo.csv"'},
+        )
+
+    # ------------------------------------------------------------------ copias de seguridad
 
     def backup_out(b: bk.BackupFile) -> BackupOut:
         return BackupOut(
@@ -387,9 +504,25 @@ async def _maintenance_loop(service: Service, backup_interval: float) -> None:
         except Exception:  # noqa: BLE001 — el bucle no debe morir por un fallo puntual
             log.exception("Fallo en el mantenimiento periódico")
         try:
+            await run_in_threadpool(service.record_occupancy)
+        except Exception:  # noqa: BLE001
+            log.exception("Fallo al guardar el aforo")
+        try:
             await run_in_threadpool(service.backup_if_due, backup_interval)
         except Exception:  # noqa: BLE001
             log.exception("Fallo en la copia de seguridad periódica")
+
+
+async def _simulation_loop(service: Service) -> None:
+    while True:
+        await asyncio.sleep(SIMULATION_SECONDS)
+        if service.simulator is None:
+            continue
+        try:
+            await run_in_threadpool(service.simulate)
+        except Exception:  # noqa: BLE001
+            log.exception("Fallo en la simulación: se detiene")
+            service.stop_simulation()
 
 
 def _authenticate(request: Request, service: Service, operators: list[Operator]) -> Operator | None:

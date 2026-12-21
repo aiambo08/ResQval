@@ -13,8 +13,10 @@ import {
   SEVERITY_LABEL,
   SEVERITY_STYLE,
 } from '../lib/labels'
+import { formatEta } from '../lib/plan'
 import { useSala } from './context'
 import { CloseIncidentDialog, EditIncidentDialog, ProposeApprovalDialog } from './IncidentDialogs'
+import { useToast } from './toast'
 import { Badge, Button, Empty, inputClass, Panel } from './ui'
 
 export function IncidentDetail({ incident }: { incident: Incident | null }) {
@@ -29,7 +31,7 @@ export function IncidentDetail({ incident }: { incident: Incident | null }) {
 }
 
 function Detail({ incident }: { incident: Incident }) {
-  const { state, now, zoneName } = useSala()
+  const { state, now, zoneName, plan, select, setPlacing } = useSala()
   const { send, pending } = useCommand()
   const [dialog, setDialog] = useState<'edit' | 'close' | 'grave' | null>(null)
   const open = incident.status === 'open'
@@ -82,6 +84,9 @@ function Detail({ incident }: { incident: Incident }) {
               Reabrir
             </Button>
           )}
+          <Button size="sm" variant="ghost" aria-label="Cerrar el detalle" onClick={() => select(null)}>
+            ✕
+          </Button>
         </div>
       }
     >
@@ -110,6 +115,15 @@ function Detail({ incident }: { incident: Incident }) {
                       ver en el mapa
                     </a>
                   </>
+                ) : null}
+                {open && plan ? (
+                  <button
+                    type="button"
+                    className="block text-xs text-sky-300 hover:underline"
+                    onClick={() => setPlacing(incident.id)}
+                  >
+                    {incident.x != null ? 'Mover en el plano' : 'Marcar el punto en el plano'}
+                  </button>
                 ) : null}
               </dd>
             </div>
@@ -177,6 +191,7 @@ function Detail({ incident }: { incident: Incident }) {
 }
 
 function Coverage({ incident }: { incident: Incident }) {
+  const toast = useToast()
   const { state, zoneName } = useSala()
   const { send, pending } = useCommand()
   const candidates = useQuery({
@@ -185,6 +200,16 @@ function Coverage({ incident }: { incident: Incident }) {
     placeholderData: (previous) => previous,
   })
   const roles = Object.entries(incident.coverage) as [Role, (typeof incident.coverage)[string]][]
+
+  async function offerNearest() {
+    const result = await send({ type: 'offer_nearest', incident_id: incident.id })
+    if (result?.offered) {
+      toast(
+        result.offered === 1 ? 'Tarea ofrecida a quien antes llega' : `${result.offered} tareas ofrecidas a quienes antes llegan`,
+        'success',
+      )
+    }
+  }
 
   async function offer(actorId: number, role: Role, name: string) {
     await send(
@@ -229,7 +254,17 @@ function Coverage({ incident }: { incident: Incident }) {
       )}
       {incident.uncovered > 0 ? (
         <div className="mt-3">
-          <p className="mb-1 text-xs text-slate-400">Personal libre con el rol necesario:</p>
+          {candidates.data?.length ? (
+            <Button variant="primary" className="mb-3 w-full" disabled={pending} onClick={() => void offerNearest()}>
+              ⚡ Enviar a quien antes llega
+              {candidates.data[0].eta_seconds != null ? (
+                <span className="font-normal">
+                  · {candidates.data[0].name}, {formatEta(candidates.data[0].eta_seconds)}
+                </span>
+              ) : null}
+            </Button>
+          ) : null}
+          <p className="mb-1 text-xs text-slate-400">O elige tú (ordenado por tiempo de llegada):</p>
           {candidates.data && candidates.data.length === 0 ? (
             <p className="text-sm text-amber-300">
               No hay nadie libre con ese rol. Libera a alguien o pide refuerzos.
@@ -238,11 +273,13 @@ function Coverage({ incident }: { incident: Incident }) {
             <ul className="flex flex-wrap gap-2">
               {(candidates.data ?? []).map((c) => (
                 <li key={`${c.actor_id}-${c.role}`}>
-                  <Button size="sm" variant="primary" disabled={pending} onClick={() => offer(c.actor_id, c.role, c.name)}>
-                    Ofrecer a {c.name}
+                  <Button size="sm" disabled={pending} onClick={() => offer(c.actor_id, c.role, c.name)}>
+                    {c.name}
                     <span className="font-normal opacity-80">
                       · {ROLE_LABEL[c.role]}
-                      {c.same_zone ? ' · en la zona' : c.zone_id ? ` · ${zoneName(c.zone_id)}` : ''}
+                      {c.zone_id ? ` · ${zoneName(c.zone_id)}` : ''}
+                      {c.eta_seconds != null ? ` · ${formatEta(c.eta_seconds)}` : ' · sin ubicar'}
+                      {c.eta_source === 'live' ? ' ◉' : ''}
                     </span>
                   </Button>
                 </li>
@@ -278,7 +315,9 @@ const DELIVERY: Record<NonNullable<Assignment['delivery']>, [string, string]> = 
 }
 
 function AssignmentRow({ assignment: a }: { assignment: Assignment }) {
-  const { now, state } = useSala()
+  const { now, state, live } = useSala()
+  const spot = live?.staff.find((s) => s.actor_id === a.actor_id && s.incident_id === a.incident_id)
+  const arrival = isActive(a) && a.status !== 'on_scene' ? formatEta(spot?.eta_seconds) : null
   const phone = state.actors.find((actor) => actor.id === a.actor_id)?.phone
   const { send, pending } = useCommand()
   const [eta, setEta] = useState<string | null>(null)
@@ -313,6 +352,12 @@ function AssignmentRow({ assignment: a }: { assignment: Assignment }) {
         {a.status === 'en_route' && a.eta_minutes != null && a.en_route_at ? (
           <span className="text-xs text-indigo-300">
             ETA {a.eta_minutes} min (≈ {formatClock(a.en_route_at + a.eta_minutes * 60)})
+          </span>
+        ) : null}
+        {arrival ? (
+          <span className="text-xs font-semibold text-emerald-300">
+            Llega en {arrival}
+            {spot?.source === 'live' ? ' (posición en vivo)' : ' (desde su zona habitual)'}
           </span>
         ) : null}
         {a.end_reason ? <span className="text-xs text-slate-500">· {a.end_reason}</span> : null}

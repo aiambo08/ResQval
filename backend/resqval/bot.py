@@ -18,6 +18,7 @@ from resqval.domain import (
     ACTIVE_ASSIGNMENT,
     CITIZEN_FOLLOWUP_SECONDS,
     CITIZEN_MAX_REPORTS_PER_HOUR,
+    QR_ZONE_SECONDS,
     AssignmentAction,
     DomainError,
 )
@@ -60,6 +61,12 @@ class Bot:
         update_id = update.get("update_id")
         if not isinstance(update_id, int):
             return None
+        edited = update.get("edited_message")
+        if isinstance(edited, dict):
+            # Ubicación en directo: llega cada pocos segundos, así que ni toca la base de datos
+            # ni hace recargar la sala. La hora de la edición ya evita duplicados.
+            self._live_location(edited)
+            return None
         with self.service.unit() as u:
             seen = u.one("SELECT 1 FROM telegram_updates WHERE update_id = ?", (update_id,))
             if seen:
@@ -72,6 +79,26 @@ class Bot:
             if isinstance(update.get("message"), dict):
                 self._message(u, update_id, update["message"])
         return None
+
+    def _live_location(self, m: dict[str, Any]) -> str | None:
+        """Anota la posición de alguien del personal. Devuelve el resultado o None."""
+        chat_id = (m.get("chat") or {}).get("id")
+        location = _location(m)
+        if location is None or not isinstance(chat_id, int):
+            return None
+        with self.service.lock:
+            actor = self.service.conn.execute(
+                "SELECT id FROM actors WHERE telegram_chat_id = ?", (chat_id,)
+            ).fetchone()
+        if actor is None:
+            return None
+        reading = {
+            "t": m.get("edit_date") or m.get("date"),
+            "lat": location[0],
+            "lon": location[1],
+            "acc": m["location"].get("horizontal_accuracy"),
+        }
+        return self.service.crowd.ingest_staff(actor["id"], reading, "telegram")
 
     # ------------------------------------------------------------------ mensajes
 
@@ -90,7 +117,9 @@ class Bot:
             command, _, arg = text.partition(" ")
             command = command.split("@", 1)[0].lower()
             arg = arg.strip()
-            if command == "/start" and arg:
+            if command == "/start" and self._is_zone_code(arg):
+                self._zone_code(u, cid, chat_id, name, arg[2:], actor)
+            elif command == "/start" and arg:
                 self._link(u, cid, chat_id, name, arg, actor)
             elif actor is not None:
                 self._staff_command(u, cid, actor, command)
@@ -101,6 +130,36 @@ class Bot:
             self._staff_message(u, cid, actor, m, text)
         else:
             self._citizen_message(u, cid, chat_id, name, m, text)
+
+    def _is_zone_code(self, arg: str) -> bool:
+        """`z-<zona>`: lo que lleva el QR pegado en cada sector (t.me/<bot>?start=z-sector_112)."""
+        return arg.startswith("z-") and any(z.id == arg[2:] for z in self.service.festival.zones)
+
+    def _zone_code(
+        self, u: Unit, cid: str, chat_id: int, name: str, zone_id: str, actor: Any | None
+    ) -> None:
+        zone_name = self.service.festival.zone_name(zone_id)
+        if actor is not None:  # el personal ficha así su puesto, aunque no comparta ubicación
+            u.execute(
+                c.UpdateActor(
+                    command_id=cid,
+                    actor_id=actor["id"],
+                    expected_version=actor["version"],
+                    zone_id=zone_id,
+                ),
+                self._staff_op(actor),
+            )
+            u.send(chat_id, msg.staff_at_zone(zone_name))
+            return
+        u.write(
+            "INSERT INTO telegram_chats (chat_id, name, last_message_at, pending_zone,"
+            " pending_zone_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (chat_id) DO UPDATE SET"
+            " name = excluded.name, last_message_at = excluded.last_message_at,"
+            " last_incident_id = NULL, pending_zone = excluded.pending_zone,"
+            " pending_zone_at = excluded.pending_zone_at",
+            (chat_id, name, u.now, zone_id, u.now),
+        )
+        u.send(chat_id, msg.citizen_at_zone(zone_id, zone_name))
 
     def _link(
         self, u: Unit, cid: str, chat_id: int, name: str, code: str, actor: Any | None
@@ -161,6 +220,22 @@ class Bot:
         op = self._staff_op(actor)
         task = self._active_assignment(u, actor["id"])
         location = _location(m)
+        if location:
+            outcome = self._live_location(m)
+            if (m.get("location") or {}).get("live_period"):
+                ok = outcome in ("accepted", "duplicate", "jump")
+                reason = (
+                    "la señal es muy imprecisa"
+                    if outcome == "inaccurate"
+                    else "el recinto no tiene coordenadas"
+                    if self.service.plan.georef is None
+                    else "la ubicación no es válida"
+                )
+                u.send(chat_id, msg.staff_live_location(ok, reason))
+                return
+            if task is None:
+                u.send(chat_id, msg.staff_share_live())
+                return
         if location and task is not None:
             lat, lon = location
             note = f"📍 Ubicación de {actor['name']}: {msg.map_link(lat, lon)}"
@@ -213,7 +288,7 @@ class Bot:
         current = None
         if chat is not None and chat["last_incident_id"] is not None:
             inc = u.one(
-                "SELECT id, version, status FROM incidents WHERE id = ?",
+                "SELECT id, version, status, zone_id FROM incidents WHERE id = ?",
                 (chat["last_incident_id"],),
             )
             recent = u.now - chat["last_message_at"] <= CITIZEN_FOLLOWUP_SECONDS
@@ -250,18 +325,53 @@ class Bot:
             u.execute(
                 c.AddNote(command_id=cid, incident_id=current["id"], text=text[:MAX_TEXT]), op
             )
+            zone = self.service.preview_triage(text[:MAX_TEXT]).zone_id
+            if current["zone_id"] is None and zone is not None:
+                # Contesta con su sector a «¿Dónde estás?».
+                u.execute(
+                    c.UpdateIncident(
+                        command_id=f"{cid}-zone",
+                        incident_id=current["id"],
+                        expected_version=current["version"],
+                        zone_id=zone,
+                    ),
+                    op,
+                )
+                zone_name = self.service.festival.zone_name(zone)
+                u.send(chat_id, msg.citizen_zone_saved(current["id"], zone_name))
+                return
             u.send(chat_id, msg.citizen_note_added(current["id"]))
             return
 
+        zone = None
+        if chat is not None and chat["pending_zone"] is not None:
+            recent = u.now - (chat["pending_zone_at"] or 0) <= QR_ZONE_SECONDS
+            known = self._is_zone_code(f"z-{chat['pending_zone']}")
+            # Si el texto nombra otro sitio, manda el texto.
+            if recent and known and not self.service.preview_triage(text[:MAX_TEXT]).zone_id:
+                zone = chat["pending_zone"]
+        self._report(u, cid, chat_id, op, text, zone, chat)
+
+    def _report(
+        self,
+        u: Unit,
+        cid: str,
+        chat_id: int,
+        op: Operator,
+        text: str,
+        zone: str | None,
+        chat: Any | None,
+    ) -> int | None:
+        """Crea el aviso de un ciudadano y le responde. None si ha superado el límite."""
         recent_reports = u.one(
             "SELECT COUNT(*) AS n FROM incidents WHERE reporter_chat_id = ? AND created_at > ?",
             (chat_id, u.now - 3600),
         )
         if recent_reports and recent_reports["n"] >= CITIZEN_MAX_REPORTS_PER_HOUR:
             u.send(chat_id, msg.citizen_rate_limited())
-            return
+            return None
 
-        result = u.execute(c.CreateIncident(command_id=cid, text=text[:MAX_TEXT]), op)
+        result = u.execute(c.CreateIncident(command_id=cid, text=text[:MAX_TEXT], zone_id=zone), op)
         iid = result["incident_id"]
         if chat is not None and chat["pending_latitude"] is not None:
             u.execute(
@@ -276,16 +386,17 @@ class Bot:
             )
         u.write(
             "UPDATE telegram_chats SET last_incident_id = ?, pending_latitude = NULL,"
-            " pending_longitude = NULL WHERE chat_id = ?",
+            " pending_longitude = NULL, pending_zone = NULL WHERE chat_id = ?",
             (iid, chat_id),
         )
-        zone = u.one("SELECT zone_id FROM incidents WHERE id = ?", (iid,))
-        zone_id = zone["zone_id"] if zone else None
+        saved = u.one("SELECT zone_id FROM incidents WHERE id = ?", (iid,))
+        zone_id = saved["zone_id"] if saved else None
         zone_name = self.service.festival.zone_name(zone_id) if zone_id else None
         u.send(chat_id, msg.citizen_ack(iid, zone_name))
         if zone_id is None:
             zones = [(z.id, z.name) for z in self.service.festival.zones]
             u.send(chat_id, msg.citizen_ask_zone(iid, zones), topic=f"ask-zone:{iid}")
+        return iid
 
     # ------------------------------------------------------------------ botones
 
@@ -302,7 +413,26 @@ class Bot:
         zone = msg.parse_zone_button(data)
         if zone is not None:
             return CallbackAnswer(callback_id, self._zone_button(u, cid, user_id, cq, *zone))
+        quick = msg.parse_quick_button(data)
+        if quick is not None:
+            return CallbackAnswer(callback_id, self._quick_button(u, cid, user_id, cq, *quick))
         return CallbackAnswer(callback_id, "")
+
+    def _quick_button(
+        self, u: Unit, cid: str, user_id: int, cq: dict[str, Any], zone_id: str, text: str
+    ) -> str:
+        if not self._is_zone_code(f"z-{zone_id}"):
+            return "Ese código es de otro evento. Escribe qué pasa y dónde."
+        name = str((cq.get("from") or {}).get("first_name") or "").strip()[:40]
+        chat = u.one("SELECT * FROM telegram_chats WHERE chat_id = ?", (user_id,))
+        if chat is None:
+            return "Escribe /start y cuéntanos qué pasa."
+        if chat["last_incident_id"] is not None and u.now - chat["last_message_at"] <= 60:
+            return "Ya tenemos tu aviso. Si es otro problema, envía /nuevo."
+        u.write("UPDATE telegram_chats SET last_message_at = ? WHERE chat_id = ?", (u.now, user_id))
+        op = citizen_operator(user_id, name)
+        iid = self._report(u, cid, user_id, op, text, zone_id, chat)
+        return f"Aviso #{iid} enviado." if iid else "Demasiados avisos seguidos."
 
     def _assignment_button(
         self,

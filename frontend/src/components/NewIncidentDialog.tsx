@@ -6,20 +6,32 @@ import { useDebounced } from '../hooks/useDebounced'
 import { api } from '../lib/api'
 import { CATEGORIES, CATEGORY_LABEL, ROLE_LABEL, SEVERITY_LABEL } from '../lib/labels'
 import { useSala } from './context'
+import { useDispatchPreference } from '../lib/dispatch'
 import { cleanNeeds, type Needs } from '../lib/needs'
 import { NeedsEditor } from './NeedsEditor'
+import type { PlanPoint } from './PlanCanvas'
 import { Button, Field, inputClass, Modal } from './ui'
 
 /** Alta de un aviso con vista previa del triaje; el operador puede corregir cada campo. */
-export function NewIncidentDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return open ? <NewIncidentForm onClose={onClose} /> : null
+export function NewIncidentDialog({
+  open,
+  at,
+  onClose,
+}: {
+  open: boolean
+  /** Punto marcado en el plano, si se abrió desde él. */
+  at: PlanPoint | null
+  onClose: () => void
+}) {
+  return open ? <NewIncidentForm at={at} onClose={onClose} /> : null
 }
 
-function NewIncidentForm({ onClose }: { onClose: () => void }) {
+function NewIncidentForm({ at, onClose }: { at: PlanPoint | null; onClose: () => void }) {
+  const [dispatch, setDispatch] = useDispatchPreference()
   const { state, select } = useSala()
   const { send, pending } = useCommand()
   const [text, setText] = useState('')
-  const [zone, setZone] = useState('')
+  const [zone, setZone] = useState(at?.zone.id ?? '')
   const [detail, setDetail] = useState('')
   const [reporter, setReporter] = useState('')
   const [override, setOverride] = useState(false)
@@ -56,6 +68,9 @@ function NewIncidentForm({ onClose }: { onClose: () => void }) {
       zone_id: zone || null,
       location_detail: detail.trim(),
       reporter: reporter.trim(),
+      dispatch,
+      // Si se cambia la zona a mano, el punto marcado deja de valer.
+      ...(at && zone === at.zone.id ? { x: at.x, y: at.y, level: at.level } : {}),
       ...(override
         ? { category, severity, life_threat: life, needs: cleanNeeds(needs) }
         : {}),
@@ -76,9 +91,13 @@ function NewIncidentForm({ onClose }: { onClose: () => void }) {
       wide
       footer={
         <>
+          <label className="mr-auto flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={dispatch} onChange={(e) => setDispatch(e.target.checked)} />
+            Avisar ya a quien antes puede llegar
+          </label>
           <Button onClick={onClose}>Cancelar</Button>
           <Button variant="primary" onClick={submit} disabled={pending || !text.trim()}>
-            Registrar aviso
+            {dispatch ? 'Registrar y avisar' : 'Registrar aviso'}
           </Button>
         </>
       }
@@ -96,12 +115,21 @@ function NewIncidentForm({ onClose }: { onClose: () => void }) {
           />
         )}
       </Field>
+      <div className="flex flex-wrap gap-1.5" aria-label="Avisos frecuentes">
+        {state.quick_reports.map((q) => (
+          <Button key={q.key} size="sm" onClick={() => setText(q.text)}>
+            {q.label}
+          </Button>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <Field
           label="Zona"
           hint={
             detectedZone ? (
               <>Detectada en el texto: {state.zones.find((z) => z.id === detectedZone)?.name}</>
+            ) : at && zone === at.zone.id ? (
+              'Punto exacto marcado en el plano'
             ) : undefined
           }
         >

@@ -2,7 +2,8 @@
 
 Los botones llevan `data` corto (máx. 64 bytes en Telegram):
 - personal: `a:<asignación>:<acción>` y `a:<asignación>:eta:<minutos>`;
-- ciudadano: `z:<aviso>:<zona>` para confirmar dónde está.
+- ciudadano: `z:<aviso>:<zona>` para confirmar dónde está y `q:<zona>:<tipo>` para avisar
+  con un toque tras leer el código QR de un sector.
 """
 
 from __future__ import annotations
@@ -12,9 +13,11 @@ from html import escape
 
 from resqval.channels import Button, Message
 from resqval.domain import ROLE_LABELS, AssignmentAction, AssignmentStatus, Category, Role
-from resqval.triage import SEVERITY_LABELS
+from resqval.triage import QUICK_REPORTS, SEVERITY_LABELS
 
 ETA_CHOICES = (2, 5, 10)
+# Con más zonas que estas, una lista de botones es más lenta que escribir el sector.
+MAX_ZONE_BUTTONS = 24
 
 CATEGORY_LABELS = {
     Category.sanitaria: "Sanitaria",
@@ -72,6 +75,19 @@ def parse_zone_button(data: str) -> tuple[int, str] | None:
     if len(parts) == 3 and parts[0] == "z" and parts[1].isdigit() and parts[2]:
         return int(parts[1]), parts[2]
     return None
+
+
+def quick_button(zone_id: str, key: str) -> str:
+    return f"q:{zone_id}:{key}"
+
+
+def parse_quick_button(data: str) -> tuple[str, str] | None:
+    """(zona, texto del aviso) de un botón de aviso rápido."""
+    parts = data.split(":")
+    if len(parts) != 3 or parts[0] != "q":
+        return None
+    text = next((q.text for q in QUICK_REPORTS if q.key == parts[2]), None)
+    return (parts[1], text) if text else None
 
 
 def map_link(latitude: float, longitude: float) -> str:
@@ -160,6 +176,8 @@ def staff_welcome(name: str, roles: list[Role], festival: str) -> Message:
         "Aquí recibirás las tareas con botones para responder. Además:\n"
         "• Escribe un texto durante una tarea para enviarlo como nota.\n"
         "• Sin tarea activa, lo que escribas se registra como aviso nuevo.\n"
+        "• Comparte tu <b>ubicación en directo</b> (📎 → Ubicación) y la sala te verá en el plano:"
+        " te avisarán cuando seas quien antes llega.\n"
         "• /disponible y /nodisponible cambian tu estado de turno.\n"
         "• /tarea muestra tu tarea actual · /salir te desvincula."
     )
@@ -192,7 +210,43 @@ def citizen_ack(incident_id: int, zone_name: str | None) -> Message:
     )
 
 
+def citizen_at_zone(zone_id: str, zone_name: str) -> Message:
+    """Tras leer el QR de un sector: ya sabemos dónde; un toque basta para avisar."""
+    buttons = [Button(q.label, quick_button(zone_id, q.key)) for q in QUICK_REPORTS]
+    return Message(
+        f"📍 Estás en <b>{escape(zone_name)}</b>.\n\n"
+        "<b>¿Qué pasa?</b> Pulsa un botón o escríbelo con tus palabras.\n\n"
+        "⚠️ Si hay riesgo para la vida, llama también al <b>112</b>.",
+        [buttons[i : i + 2] for i in range(0, len(buttons), 2)],
+    )
+
+
+def staff_at_zone(zone_name: str) -> Message:
+    return Message(f"📍 Anotado: estás en <b>{escape(zone_name)}</b>.")
+
+
+def staff_live_location(ok: bool, reason: str = "") -> Message:
+    if ok:
+        return Message(
+            "🛰 La sala te ve en el plano mientras compartas tu ubicación en directo. "
+            "Deja de compartirla cuando acabes el turno."
+        )
+    return Message(f"No puedo situarte en el plano: {escape(reason)}.")
+
+
+def staff_share_live() -> Message:
+    return Message(
+        "Para que la sala te siga en el plano, comparte tu ubicación <b>en directo</b>: "
+        "📎 → Ubicación → «Compartir mi ubicación en directo»."
+    )
+
+
 def citizen_ask_zone(incident_id: int, zones: list[tuple[str, str]]) -> Message:
+    if len(zones) > MAX_ZONE_BUTTONS:
+        return Message(
+            "📍 <b>¿Dónde estás?</b> Escribe tu sector o la puerta más cercana "
+            f"(por ejemplo, «{escape(zones[len(zones) // 2][1])}»). Lo pone en tu entrada."
+        )
     rows: list[list[Button]] = []
     for i in range(0, len(zones), 2):
         rows.append([Button(name, zone_button(incident_id, zid)) for zid, name in zones[i : i + 2]])

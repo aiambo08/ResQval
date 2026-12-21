@@ -5,9 +5,11 @@ import {
   compareIncidents,
   formatAgo,
   formatCountdown,
+  formatElapsed,
   incidentPhase,
   inviteLink,
   mapLink,
+  medianArrival,
   needsCall,
 } from './derive'
 
@@ -16,6 +18,9 @@ function incident(over: Partial<Incident> = {}): Incident {
     id: 1,
     text: 'aviso',
     zone_id: null,
+    x: null,
+    y: null,
+    level: null,
     location_detail: '',
     category: 'sanitaria',
     severity: 2,
@@ -100,7 +105,8 @@ describe('actorState', () => {
     active_assignment_id: null,
     telegram_linked: false,
     invite_code: null,
-    invite_expires_at: null,
+    device_id: null,
+      invite_expires_at: null,
     version: 1,
   }
   it('libre, con oferta, ocupada o no disponible', () => {
@@ -140,5 +146,24 @@ describe('Telegram', () => {
     expect(inviteLink('resqval_bot', 'abc-123')).toBe('https://t.me/resqval_bot?start=abc-123')
     expect(inviteLink(null, 'abc')).toBeNull()
     expect(mapLink(40.4168, -3.7038)).toContain('mlat=40.416800&mlon=-3.703800')
+  })
+})
+
+describe('tiempos de respuesta', () => {
+  it('muestra el tiempo de espera', () => {
+    expect(formatElapsed(100, 145)).toBe('0:45')
+    expect(formatElapsed(0, 723)).toBe('12:03')
+    expect(formatElapsed(0, 3900)).toBe('1 h 05')
+    expect(formatElapsed(10, 5)).toBe('0:00')
+  })
+
+  it('la mediana cuenta solo a la primera persona que llega a cada aviso', () => {
+    const arrival = (incident_id: number, on_scene_at: number | null) =>
+      ({ incident_id, on_scene_at }) as Assignment
+    const incidents = [1, 2, 3].map((id) => incident({ id, created_at: 1000 }))
+    expect(medianArrival(incidents, [arrival(1, null)])).toBeNull()
+    expect(
+      medianArrival(incidents, [arrival(1, 1100), arrival(1, 1900), arrival(2, 1300), arrival(3, null)]),
+    ).toBe(200)
   })
 })
