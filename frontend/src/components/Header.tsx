@@ -4,7 +4,7 @@ import type { TelegramStatus } from '../api/types'
 import type { Connection } from '../hooks/live'
 import { SESSION_KEY } from '../hooks/live'
 import { api } from '../lib/api'
-import { actorState } from '../lib/derive'
+import { actorState, medianArrival } from '../lib/derive'
 import { BackupsDialog } from './BackupsDialog'
 import { useSala } from './context'
 import { Button } from './ui'
@@ -15,7 +15,7 @@ const CONNECTION: Record<Connection, [string, string]> = {
   reconnecting: ['bg-red-500 animate-pulse', 'Sin conexión · reintentando'],
 }
 
-function Stat({ value, label, alert = false }: { value: number; label: string; alert?: boolean }) {
+function Stat({ value, label, alert = false }: { value: number | string; label: string; alert?: boolean }) {
   return (
     <div className="text-center">
       <div className={`text-lg leading-none font-semibold ${alert ? 'text-red-400' : ''}`}>
@@ -51,8 +51,17 @@ function TelegramBadge({ telegram }: { telegram: TelegramStatus }) {
   )
 }
 
-export function Header({ connection }: { connection: Connection }) {
-  const { state, session } = useSala()
+export function Header({
+  connection,
+  muted,
+  onMute,
+}: {
+  connection: Connection
+  muted: boolean
+  onMute: () => void
+}) {
+  const { state, session, live } = useSala()
+  const arrival = medianArrival(state.incidents, state.assignments)
   const queryClient = useQueryClient()
   const open = state.incidents.filter((i) => i.status === 'open')
   const critical = open.filter((i) => i.severity === 4).length
@@ -84,6 +93,14 @@ export function Header({ connection }: { connection: Connection }) {
         <Stat value={uncovered} label="Sin cubrir" alert={uncovered > 0} />
         <Stat value={free} label="Personal libre" />
         <Stat value={pending} label="Por decidir" alert={pending > 0} />
+        {arrival !== null ? (
+          <div title="Mediana entre recibir el aviso y llegar la primera persona">
+            <Stat value={`${(arrival / 60).toLocaleString('es-ES', { maximumFractionDigits: 1 })} min`} label="Llegada" />
+          </div>
+        ) : null}
+        {live && live.people > 0 ? (
+          <Stat value={live.people.toLocaleString('es-ES')} label={live.simulated ? 'Público (sim.)' : 'Público'} />
+        ) : null}
       </div>
       <div className="flex items-center gap-4 text-sm">
         <TelegramBadge telegram={state.telegram} />
@@ -97,6 +114,15 @@ export function Header({ connection }: { connection: Connection }) {
             ({session.role === 'director' ? 'dirección' : 'operador'})
           </span>
         </span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onMute}
+          aria-pressed={muted}
+          title={muted ? 'Activar el sonido de avisos nuevos' : 'Silenciar los avisos nuevos'}
+        >
+          {muted ? '🔇 Silenciado' : '🔔 Sonido'}
+        </Button>
         {director ? (
           <Button variant="ghost" size="sm" onClick={() => setBackups(true)}>
             Copias

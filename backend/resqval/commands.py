@@ -24,6 +24,10 @@ Text = Annotated[str, Field(min_length=1, max_length=2000)]
 ShortText = Annotated[str, Field(max_length=200)]
 Needs = dict[Role, Annotated[int, Field(ge=0, le=20)]]
 SeverityValue = Annotated[int, Field(ge=1, le=4)]
+# Punto en el plano del recinto, en metros (ver `festival.py`).
+PlanCoord = Annotated[float, Field(ge=-20_000, le=20_000, allow_inf_nan=False)]
+PlanLevel = Annotated[int, Field(ge=-20, le=200)]
+DeviceId = Annotated[str, Field(max_length=64, pattern=r"^[\x21-\x7e]*$")]
 
 
 class _Command(BaseModel):
@@ -37,6 +41,12 @@ class CreateIncident(_Command):
     zone_id: str | None = None
     location_detail: ShortText = ""
     reporter: ShortText = ""
+    # Punto exacto marcado en el plano; si no se da la zona, se deduce de él.
+    x: PlanCoord | None = None
+    y: PlanCoord | None = None
+    level: PlanLevel | None = None
+    # Ofrece la tarea en el mismo paso a quien antes puede llegar.
+    dispatch: bool = False
     # Si se dan, prevalecen sobre la propuesta del triaje.
     category: Category | None = None
     severity: SeverityValue | None = None
@@ -57,6 +67,9 @@ class UpdateIncident(_Command):
     needs: Needs | None = None
     latitude: Annotated[float, Field(ge=-90, le=90)] | None = None
     longitude: Annotated[float, Field(ge=-180, le=180)] | None = None
+    x: PlanCoord | None = None
+    y: PlanCoord | None = None
+    level: PlanLevel | None = None
     reason: ShortText = ""
 
 
@@ -88,6 +101,8 @@ class CreateActor(_Command):
     roles: Annotated[list[Role], Field(min_length=1)]
     zone_id: str | None = None
     phone: Annotated[str, Field(max_length=30)] | None = None
+    # Identificador del pase o localizador que lleva, para verla en el plano.
+    device_id: DeviceId | None = None
     available: bool = True
 
 
@@ -100,6 +115,7 @@ class UpdateActor(_Command):
     zone_id: str | None = None
     clear_zone: bool = False
     phone: Annotated[str, Field(max_length=30)] | None = None
+    device_id: DeviceId | None = None
     available: bool | None = None
 
 
@@ -122,6 +138,13 @@ class Offer(_Command):
     role: Role
     # Sin valor: 90 s si la persona tiene Telegram (responde con un botón), 180 s si no.
     ttl_seconds: Annotated[int, Field(ge=30, le=3600)] | None = None
+
+
+class OfferNearest(_Command):
+    """Ofrece cada necesidad sin cubrir a la persona libre que antes puede llegar."""
+
+    type: Literal["offer_nearest"] = "offer_nearest"
+    incident_id: int
 
 
 class UpdateAssignment(_Command):
@@ -160,6 +183,7 @@ Command = Annotated[
     | InviteActor
     | UnlinkTelegram
     | Offer
+    | OfferNearest
     | UpdateAssignment
     | ProposeApproval
     | DecideApproval,
@@ -187,3 +211,5 @@ class CommandResult(BaseModel):
     actor_id: int | None = None
     assignment_id: int | None = None
     approval_id: int | None = None
+    # Tareas ofrecidas al despachar (0 = no había nadie libre con el rol necesario).
+    offered: int | None = None

@@ -111,6 +111,28 @@ export function formatAgo(seconds: number, now: number): string {
   return rest ? `hace ${hours} h ${rest} min` : `hace ${hours} h`
 }
 
+/** Tiempo transcurrido «0:45», «12:03», «1 h 05». */
+export function formatElapsed(since: number, now: number): string {
+  const s = Math.max(0, Math.floor(now - since))
+  if (s >= 3600) return `${Math.floor(s / 3600)} h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+/** Mediana de segundos entre recibir un aviso y que llegue la primera persona. */
+export function medianArrival(incidents: Incident[], assignments: Assignment[]): number | null {
+  const times: number[] = []
+  for (const incident of incidents) {
+    const arrivals = assignments
+      .filter((a) => a.incident_id === incident.id && a.on_scene_at != null)
+      .map((a) => a.on_scene_at as number)
+    if (arrivals.length) times.push(Math.min(...arrivals) - incident.created_at)
+  }
+  if (times.length === 0) return null
+  times.sort((a, b) => a - b)
+  const middle = Math.floor(times.length / 2)
+  return times.length % 2 ? times[middle] : (times[middle - 1] + times[middle]) / 2
+}
+
 /** Cuenta atrás «1:05»; «0:00» si ya venció. */
 export function formatCountdown(until: number, now: number): string {
   const left = Math.max(0, Math.ceil(until - now))

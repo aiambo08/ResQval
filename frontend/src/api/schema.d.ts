@@ -93,6 +93,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/demo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Demo
+         * @description Arranca o para el público simulado (solo si la demostración está permitida).
+         */
+        post: operations["demo_api_demo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/incidents/{incident_id}/candidates": {
         parameters: {
             query?: never;
@@ -102,6 +122,69 @@ export interface paths {
         };
         /** Candidates */
         get: operations["candidates_api_incidents__incident_id__candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ingest/positions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest
+         * @description Lecturas de pases o sensores: `{"readings": [{"id", "t", "lat", "lon", …}]}`.
+         *
+         *     Autenticación propia (`Authorization: Bearer <RESQVAL_INGEST_TOKEN>`): la pasarela de
+         *     sensores no es un operador y no puede hacer nada más. Ver docs/INGESTA.md.
+         */
+        post: operations["ingest_api_ingest_positions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live
+         * @description Público, personal en el plano y alertas. La sala lo consulta cada 2 s.
+         */
+        get: operations["live_api_live_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/occupancy.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Occupancy
+         * @description Aforo por zona y minuto, para analizarlo después del evento.
+         */
+        get: operations["occupancy_api_occupancy_csv_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -186,6 +269,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/venue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Venue */
+        get: operations["venue_api_venue_get"];
+        /** Set Venue */
+        put: operations["set_venue_api_venue_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/venue/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Venue
+         * @description Interpreta un origen (ejemplo, fichero u OpenStreetMap) sin aplicar nada.
+         */
+        post: operations["preview_venue_api_venue_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/venue/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Venue
+         * @description Busca un estadio o recinto por su nombre en OpenStreetMap.
+         */
+        get: operations["search_venue_api_venue_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/version": {
         parameters: {
             query?: never;
@@ -233,6 +374,8 @@ export interface components {
             active_assignment_id: number | null;
             /** Available */
             available: boolean;
+            /** Device Id */
+            device_id: string | null;
             /** Id */
             id: number;
             /** Invite Code */
@@ -370,6 +513,10 @@ export interface components {
         CandidateOut: {
             /** Actor Id */
             actor_id: number;
+            /** Eta Seconds */
+            eta_seconds: number | null;
+            /** Eta Source */
+            eta_source: ("live" | "zone") | null;
             /** Name */
             name: string;
             role: components["schemas"]["Role"];
@@ -425,6 +572,8 @@ export interface components {
             duplicate?: boolean;
             /** Incident Id */
             incident_id?: number | null;
+            /** Offered */
+            offered?: number | null;
             /**
              * Ok
              * @default true
@@ -454,6 +603,8 @@ export interface components {
             available?: boolean;
             /** Command Id */
             command_id: string;
+            /** Device Id */
+            device_id?: string | null;
             /** Name */
             name: string;
             /** Phone */
@@ -473,6 +624,13 @@ export interface components {
             category?: components["schemas"]["Category"] | null;
             /** Command Id */
             command_id: string;
+            /**
+             * Dispatch
+             * @default false
+             */
+            dispatch?: boolean;
+            /** Level */
+            level?: number | null;
             /** Life Threat */
             life_threat?: boolean | null;
             /**
@@ -498,8 +656,37 @@ export interface components {
              * @enum {string}
              */
             type: "create_incident";
+            /** X */
+            x?: number | null;
+            /** Y */
+            y?: number | null;
             /** Zone Id */
             zone_id?: string | null;
+        };
+        /** CrowdAlertOut */
+        CrowdAlertOut: {
+            /** Count */
+            count: number;
+            /** Implausible */
+            implausible: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "density" | "capacity" | "forecast";
+            /** Minutes To Limit */
+            minutes_to_limit: number | null;
+            /** Peak */
+            peak: number;
+            /** Since */
+            since: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "dense" | "high" | "critical";
+            /** Zone Id */
+            zone_id: string;
         };
         /** DecideApproval */
         DecideApproval: {
@@ -521,6 +708,37 @@ export interface components {
              * @enum {string}
              */
             type: "decide_approval";
+        };
+        /**
+         * Decor
+         * @description Dibujo de fondo sin función operativa (contorno del edificio, césped…).
+         */
+        Decor: {
+            /**
+             * Kind
+             * @default edificio
+             */
+            kind?: string;
+            /**
+             * Level
+             * @default 0
+             */
+            level?: number;
+            /** Polygon */
+            polygon: [
+                number,
+                number
+            ][];
+        };
+        /** DemoIn */
+        DemoIn: {
+            /**
+             * People
+             * @default 3000
+             */
+            people?: number;
+            /** Running */
+            running: boolean;
         };
         /** ErrorOut */
         ErrorOut: {
@@ -549,6 +767,77 @@ export interface components {
             /** Summary */
             summary: string;
         };
+        /** Festival */
+        Festival: {
+            /**
+             * Approximate
+             * @default false
+             */
+            approximate?: boolean;
+            /**
+             * Attribution
+             * @default
+             */
+            attribution?: string;
+            /**
+             * Blocked
+             * @default []
+             */
+            blocked?: [
+                string,
+                string
+            ][];
+            /**
+             * Decor
+             * @default []
+             */
+            decor?: components["schemas"]["Decor"][];
+            /**
+             * Density Limits
+             * @default [
+             *       2,
+             *       4,
+             *       5
+             *     ]
+             */
+            density_limits?: [
+                number,
+                number,
+                number
+            ];
+            georef?: components["schemas"]["GeoRefDef"] | null;
+            /**
+             * Levels
+             * @default []
+             */
+            levels?: components["schemas"]["LevelDef"][];
+            /**
+             * Links
+             * @default []
+             */
+            links?: components["schemas"]["LinkDef"][];
+            /** Name */
+            name: string;
+            /**
+             * Tracked Ratio
+             * @default 1
+             */
+            tracked_ratio?: number;
+            /** Zones */
+            zones: components["schemas"]["ZoneDef"][];
+        };
+        /** GeoRefDef */
+        GeoRefDef: {
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /**
+             * Rotation
+             * @default 0
+             */
+            rotation?: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -572,6 +861,8 @@ export interface components {
             id: number;
             /** Latitude */
             latitude: number | null;
+            /** Level */
+            level: number | null;
             /** Life Threat */
             life_threat: boolean;
             /** Location Detail */
@@ -601,8 +892,19 @@ export interface components {
             updated_at: number;
             /** Version */
             version: number;
+            /** X */
+            x: number | null;
+            /** Y */
+            y: number | null;
             /** Zone Id */
             zone_id: string | null;
+        };
+        /** IngestOut */
+        IngestOut: {
+            /** Result */
+            result: {
+                [key: string]: number;
+            };
         };
         /**
          * InviteActor
@@ -618,6 +920,87 @@ export interface components {
              * @enum {string}
              */
             type: "invite_actor";
+        };
+        /**
+         * LevelDef
+         * @description Planta. `id` es su orden (0 = calle; negativos, sótanos).
+         */
+        LevelDef: {
+            /** Id */
+            id: number;
+            /** Name */
+            name: string;
+        };
+        /**
+         * LinkDef
+         * @description Paso entre dos zonas que no se tocan en el plano: escaleras, ascensor, túnel…
+         */
+        LinkDef: {
+            /** A */
+            a: string;
+            /** A Point */
+            a_point?: [
+                number,
+                number
+            ] | null;
+            /** B */
+            b: string;
+            /** B Point */
+            b_point?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Kind
+             * @default escalera
+             * @enum {string}
+             */
+            kind?: "escalera" | "ascensor" | "paso";
+            /**
+             * Seconds
+             * @default 35
+             */
+            seconds?: number;
+        };
+        /**
+         * LiveOut
+         * @description Lo que cambia cada segundo: público, personal en el plano y alertas.
+         */
+        LiveOut: {
+            /** Alerts */
+            alerts: components["schemas"]["CrowdAlertOut"][];
+            /** At */
+            at: number;
+            /** Cell Size */
+            cell_size: number;
+            /** Cells */
+            cells: [
+                number,
+                number,
+                number,
+                number
+            ][];
+            /** History */
+            history: [
+                number,
+                number
+            ][];
+            /** Outside */
+            outside: number;
+            /** People */
+            people: number;
+            /** Quality */
+            quality: {
+                [key: string]: number;
+            };
+            /** Silent */
+            silent: number;
+            /** Simulated */
+            simulated: boolean;
+            /** Staff */
+            staff: components["schemas"]["StaffLiveOut"][];
+            /** Zones */
+            zones: components["schemas"]["ZoneLiveOut"][];
         };
         /** LoginIn */
         LoginIn: {
@@ -642,10 +1025,43 @@ export interface components {
             type: "offer";
         };
         /**
+         * OfferNearest
+         * @description Ofrece cada necesidad sin cubrir a la persona libre que antes puede llegar.
+         */
+        OfferNearest: {
+            /** Command Id */
+            command_id: string;
+            /** Incident Id */
+            incident_id: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "offer_nearest";
+        };
+        /**
          * OperatorRole
          * @enum {string}
          */
         OperatorRole: "operador" | "director";
+        /** OsmPlace */
+        OsmPlace: {
+            /** Bounds */
+            bounds: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Name */
+            name: string;
+            /** Osm Id */
+            osm_id: number;
+            /** Osm Type */
+            osm_type: string;
+            /** Where */
+            where: string;
+        };
         /** ProposeApproval */
         ProposeApproval: {
             /** Command Id */
@@ -662,6 +1078,15 @@ export interface components {
             type: "propose_approval";
             /** Zone Id */
             zone_id?: string | null;
+        };
+        /** QuickReportOut */
+        QuickReportOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Text */
+            text: string;
         };
         /** ReopenIncident */
         ReopenIncident: {
@@ -708,6 +1133,30 @@ export interface components {
             operator_id: string;
             role: components["schemas"]["OperatorRole"];
         };
+        /** StaffLiveOut */
+        StaffLiveOut: {
+            /** Actor Id */
+            actor_id: number;
+            /** At */
+            at: number | null;
+            /** Eta Seconds */
+            eta_seconds: number | null;
+            /** Incident Id */
+            incident_id: number | null;
+            /** Level */
+            level: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "live" | "zone" | "outside";
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Zone Id */
+            zone_id: string | null;
+        };
         /** StateOut */
         StateOut: {
             /** Actors */
@@ -716,17 +1165,23 @@ export interface components {
             approvals: components["schemas"]["ApprovalOut"][];
             /** Assignments */
             assignments: components["schemas"]["AssignmentOut"][];
+            /** Demo Allowed */
+            demo_allowed: boolean;
             /** Events */
             events: components["schemas"]["EventOut"][];
             /** Festival */
             festival: string;
             /** Incidents */
             incidents: components["schemas"]["IncidentOut"][];
+            /** Quick Reports */
+            quick_reports: components["schemas"]["QuickReportOut"][];
             /** Revision */
             revision: number;
             /** Server Time */
             server_time: number;
             telegram: components["schemas"]["TelegramOut"];
+            /** Venue Version */
+            venue_version: string;
             /** Zones */
             zones: components["schemas"]["ZoneOut"][];
         };
@@ -809,6 +1264,8 @@ export interface components {
             clear_zone?: boolean;
             /** Command Id */
             command_id: string;
+            /** Device Id */
+            device_id?: string | null;
             /** Expected Version */
             expected_version: number;
             /** Name */
@@ -863,6 +1320,8 @@ export interface components {
             incident_id: number;
             /** Latitude */
             latitude?: number | null;
+            /** Level */
+            level?: number | null;
             /** Life Threat */
             life_threat?: boolean | null;
             /** Location Detail */
@@ -885,6 +1344,10 @@ export interface components {
              * @enum {string}
              */
             type: "update_incident";
+            /** X */
+            x?: number | null;
+            /** Y */
+            y?: number | null;
             /** Zone Id */
             zone_id?: string | null;
         };
@@ -900,6 +1363,168 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VenueOut
+         * @description Recinto tal como lo recibe la sala: con el punto representativo de cada zona.
+         */
+        VenueOut: {
+            /**
+             * Anchors
+             * @default {}
+             */
+            anchors?: {
+                [key: string]: [
+                    number,
+                    number
+                ];
+            };
+            /**
+             * Approximate
+             * @default false
+             */
+            approximate?: boolean;
+            /**
+             * Attribution
+             * @default
+             */
+            attribution?: string;
+            /**
+             * Blocked
+             * @default []
+             */
+            blocked?: [
+                string,
+                string
+            ][];
+            /**
+             * Decor
+             * @default []
+             */
+            decor?: components["schemas"]["Decor"][];
+            /**
+             * Density Limits
+             * @default [
+             *       2,
+             *       4,
+             *       5
+             *     ]
+             */
+            density_limits?: [
+                number,
+                number,
+                number
+            ];
+            georef?: components["schemas"]["GeoRefDef"] | null;
+            /**
+             * Levels
+             * @default []
+             */
+            levels?: components["schemas"]["LevelDef"][];
+            /**
+             * Links
+             * @default []
+             */
+            links?: components["schemas"]["LinkDef"][];
+            /** Name */
+            name: string;
+            /**
+             * Tracked Ratio
+             * @default 1
+             */
+            tracked_ratio?: number;
+            /** Zones */
+            zones: components["schemas"]["ZoneDef"][];
+        };
+        /**
+         * VenueSourceIn
+         * @description De dónde sale el recinto que se quiere previsualizar.
+         */
+        VenueSourceIn: {
+            /** Data */
+            data?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Name
+             * @default
+             */
+            name?: string;
+            osm?: components["schemas"]["OsmPlace"] | null;
+            /**
+             * Sample
+             * @default estadio
+             * @enum {string}
+             */
+            sample?: "festival" | "estadio";
+            /**
+             * Sectors
+             * @default 16
+             */
+            sectors?: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "sample" | "file" | "osm";
+            /**
+             * Tiers
+             * @default 2
+             */
+            tiers?: number;
+        };
+        /** ZoneDef */
+        ZoneDef: {
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases?: string[];
+            /** Capacity */
+            capacity?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @default general
+             */
+            kind?: string;
+            /**
+             * Level
+             * @default 0
+             */
+            level?: number;
+            /** Name */
+            name: string;
+            /** Polygon */
+            polygon?: [
+                number,
+                number
+            ][] | null;
+        };
+        /** ZoneLiveOut */
+        ZoneLiveOut: {
+            /** Capacity Ratio */
+            capacity_ratio: number | null;
+            /** Count */
+            count: number;
+            /** Density */
+            density: number;
+            /** Id */
+            id: string;
+            /** Implausible */
+            implausible: boolean;
+            /** Minutes To Limit */
+            minutes_to_limit: number | null;
+            /** Peak */
+            peak: number;
+            /** Rate */
+            rate: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "dense" | "high" | "critical";
         };
         /** ZoneOut */
         ZoneOut: {
@@ -1185,7 +1810,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateIncident"] | components["schemas"]["UpdateIncident"] | components["schemas"]["AddNote"] | components["schemas"]["CloseIncident"] | components["schemas"]["ReopenIncident"] | components["schemas"]["CreateActor"] | components["schemas"]["UpdateActor"] | components["schemas"]["InviteActor"] | components["schemas"]["UnlinkTelegram"] | components["schemas"]["Offer"] | components["schemas"]["UpdateAssignment"] | components["schemas"]["ProposeApproval"] | components["schemas"]["DecideApproval"];
+                "application/json": components["schemas"]["CreateIncident"] | components["schemas"]["UpdateIncident"] | components["schemas"]["AddNote"] | components["schemas"]["CloseIncident"] | components["schemas"]["ReopenIncident"] | components["schemas"]["CreateActor"] | components["schemas"]["UpdateActor"] | components["schemas"]["InviteActor"] | components["schemas"]["UnlinkTelegram"] | components["schemas"]["Offer"] | components["schemas"]["OfferNearest"] | components["schemas"]["UpdateAssignment"] | components["schemas"]["ProposeApproval"] | components["schemas"]["DecideApproval"];
             };
         };
         responses: {
@@ -1232,6 +1857,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    demo_api_demo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1290,6 +1973,147 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_api_ingest_positions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    live_api_live_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    occupancy_api_occupancy_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
                 };
             };
         };
@@ -1533,6 +2357,231 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TriagePreview"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    venue_api_venue_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VenueOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+        };
+    };
+    set_venue_api_venue_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Festival"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VenueOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_venue_api_venue_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VenueSourceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VenueOut"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_venue_api_venue_search_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OsmPlace"][];
                 };
             };
             /** @description Unauthorized */

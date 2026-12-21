@@ -18,7 +18,11 @@ backend/                  Python 3.13 · FastAPI · SQLite
     migrations/NNNN_*.sql esquema versionado
     domain.py             vocabulario y máquina de estados de las asignaciones
     triage.py             triaje por reglas (categoría, gravedad, necesidades, zona)
-    festival.py           recinto y zonas (JSON; hay uno de ejemplo en data/)
+    festival.py           recinto: zonas, plantas, enlaces y límites (JSON; ejemplo en data/)
+    geo.py                geometría: localizar un punto y tiempos de llegada
+    venue_build.py        recinto desde GeoJSON, OpenStreetMap o de ejemplo; osm.py, las consultas
+    crowd.py              posiciones en vivo: calidad de los datos, aforo y alertas (en memoria)
+    simulator.py          público y personal simulados para la demostración
     auth.py               operadores, roles y sesiones
     commands.py           comandos de escritura (pydantic, discriminados por `type`)
     service.py            única autoridad: aplica cada comando en una transacción
@@ -31,7 +35,8 @@ backend/                  Python 3.13 · FastAPI · SQLite
 frontend/                 React · Vite · TypeScript · TanStack Query · Tailwind
   src/api/                tipos generados desde el OpenAPI del backend
   src/hooks/live.ts       estado en vivo (SSE → recarga) y envío de comandos
-  src/components/         cola, detalle, personal, decisiones graves, registro
+  src/lib/plan.ts         proyección 2D/3D y escala del mapa de calor
+  src/components/         plano, cola, detalle, personal, aforo, decisiones graves, registro
 Dockerfile                multi-etapa: build de Node → imagen Python que sirve todo
 docker/entrypoint.sh      da /data al usuario sin privilegios y baja de root (setpriv)
 docs/DESPLIEGUE.md        Railway paso a paso; docs/RESTAURAR.md, runbook de restauración
@@ -47,6 +52,15 @@ Telegram ─webhook o polling─► bot.py ──► comando ──► dominio �
                           SSE /api/stream ◄── revisión ────────────┤
                           (la sala invalida sus consultas)         ▼
                                                      worker ──► Telegram (ofertas, avisos)
+```
+
+Las posiciones van por un camino aparte, porque son miles por segundo y prescindibles:
+
+```
+pases ──/api/ingest/positions─┐
+personal ──ubicación Telegram─┼─► crowd.py (memoria) ──► GET /api/live cada 2 s ──► plano
+                              │        └─ aforo por minuto y alarmas ──► SQLite
+simulador (demostración) ─────┘
 ```
 
 ## Decisiones
@@ -71,3 +85,9 @@ Telegram ─webhook o polling─► bot.py ──► comando ──► dominio �
 | Recepción de Telegram | Webhook con URL pública; *long polling* sin ella | Probar con un móvil real en local sin túneles ni despliegue |
 | Entregas | Outbox transaccional (`deliveries`), un mensaje pendiente por chat a la vez, tarjeta editada en su sitio | Ningún mensaje se pierde ni se envía por un cambio que se deshizo; el orden por chat se respeta |
 | Escalado | Recordatorio a mitad de plazo y reoferta automática solo dentro de una cadena que abrió un operador | El sistema nunca asigna el primer recurso por su cuenta; solo evita que una tarea se quede parada |
+| Posiciones en vivo | En memoria, fuera de SQLite y de la revisión; la sala consulta `/api/live` | Guardarlas haría recargar la sala sin parar y crearía un historial de movimientos de personas que no hace falta |
+| Plano | SVG propio con proyección lineal; el 3D es una axonometría por plantas | Sin WebGL ni librerías de mapas, funciona sin internet y en cualquier portátil. Un modelo 3D real no aporta a quien decide y tapa sectores |
+| Tiempo de llegada | Dijkstra entre los pasos de zonas contiguas y las escaleras, frenado por la densidad | La línea recta engaña en un estadio: el sector de encima está a dos minutos, no a cinco metros |
+| Enviar a quien antes llega | Solo cuando un operador lo pide (botón o casilla al registrar) | Mantiene el principio de que el sistema no asigna por su cuenta |
+| Datos dudosos | Un salto se retiene hasta confirmarse; una densidad imposible se marca pero se alerta | Un falso positivo cuesta una comprobación; un falso negativo puede costar una vida |
+| Fuente de recintos | OpenStreetMap para arrancar y GeoJSON oficial para operar | OSM no tiene sectores ni plantas; ninguna API pública los ofrece |

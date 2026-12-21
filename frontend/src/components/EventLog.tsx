@@ -1,11 +1,11 @@
 import { formatClock } from '../lib/derive'
 import { useSala } from './context'
-import { Empty, Panel } from './ui'
+import { Empty } from './ui'
 
 export function EventLog() {
   const { state, select } = useSala()
   return (
-    <Panel title="Registro">
+    <>
       {state.events.length === 0 ? (
         <Empty>Aún no hay actividad.</Empty>
       ) : (
@@ -28,6 +28,6 @@ export function EventLog() {
           ))}
         </ol>
       )}
-    </Panel>
+    </>
   )
 }

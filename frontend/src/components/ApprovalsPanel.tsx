@@ -5,7 +5,7 @@ import { formatClock, formatCountdown } from '../lib/derive'
 import { APPROVAL_LABEL } from '../lib/labels'
 import { useSala } from './context'
 import { ProposeApprovalDialog } from './IncidentDialogs'
-import { Badge, Button, Empty, Panel } from './ui'
+import { Badge, Button, Empty } from './ui'
 
 const STATUS: Record<Approval['status'], [string, string]> = {
   pending: ['Pendiente', 'bg-amber-900/60 text-amber-200'],
@@ -14,12 +14,13 @@ const STATUS: Record<Approval['status'], [string, string]> = {
   expired: ['Caducada', 'bg-red-950 text-red-300'],
 }
 
-export function ApprovalsPanel() {
+/** Decisiones graves; con `pendingOnly`, solo las que esperan respuesta. */
+export function ApprovalsPanel({ pendingOnly = false }: { pendingOnly?: boolean }) {
   const { state, session, now, zoneName, select } = useSala()
   const { send, pending } = useCommand()
   const [proposing, setProposing] = useState(false)
   const isDirector = session.role === 'director'
-  const list = [...state.approvals].sort(
+  const list = state.approvals.filter((a) => !pendingOnly || a.status === 'pending').sort(
     (a, b) => Number(b.status === 'pending') - Number(a.status === 'pending') || b.id - a.id,
   )
 
@@ -36,14 +37,14 @@ export function ApprovalsPanel() {
   }
 
   return (
-    <Panel
-      title="Decisiones graves"
-      actions={
-        <Button size="sm" onClick={() => setProposing(true)}>
-          + Proponer
-        </Button>
-      }
-    >
+    <>
+      {pendingOnly ? null : (
+        <div className="flex justify-end border-b border-slate-800 px-3 py-1.5">
+          <Button size="sm" onClick={() => setProposing(true)}>
+            + Proponer decisión grave
+          </Button>
+        </div>
+      )}
       {list.length === 0 ? (
         <Empty>Sin propuestas. Evacuar, parar el espectáculo o pedir ayuda externa pasan por aquí.</Empty>
       ) : (
@@ -94,6 +95,6 @@ export function ApprovalsPanel() {
         </ul>
       )}
       <ProposeApprovalDialog incident={null} open={proposing} onClose={() => setProposing(false)} />
-    </Panel>
+    </>
   )
 }

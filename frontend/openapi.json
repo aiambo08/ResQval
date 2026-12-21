@@ -18,6 +18,17 @@
             "title": "Available",
             "type": "boolean"
           },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -92,6 +103,7 @@
           "roles",
           "zone_id",
           "phone",
+          "device_id",
           "available",
           "active_assignment_id",
           "telegram_linked",
@@ -491,6 +503,32 @@
             "title": "Actor Id",
             "type": "integer"
           },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          },
+          "eta_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "zone"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Source"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -519,7 +557,9 @@
           "name",
           "role",
           "zone_id",
-          "same_zone"
+          "same_zone",
+          "eta_seconds",
+          "eta_source"
         ],
         "title": "CandidateOut",
         "type": "object"
@@ -652,6 +692,17 @@
             ],
             "title": "Incident Id"
           },
+          "offered": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offered"
+          },
           "ok": {
             "const": true,
             "default": true,
@@ -711,6 +762,19 @@
             "pattern": "^[A-Za-z0-9_.:-]+$",
             "title": "Command Id",
             "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[\\x21-\\x7e]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
           },
           "name": {
             "maxLength": 80,
@@ -784,6 +848,24 @@
             "title": "Command Id",
             "type": "string"
           },
+          "dispatch": {
+            "default": false,
+            "title": "Dispatch",
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "maximum": 200.0,
+                "minimum": -20.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
           "life_threat": {
             "anyOf": [
               {
@@ -851,6 +933,32 @@
             "title": "Type",
             "type": "string"
           },
+          "x": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": -20000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": -20000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          },
           "zone_id": {
             "anyOf": [
               {
@@ -868,6 +976,71 @@
           "text"
         ],
         "title": "CreateIncident",
+        "type": "object"
+      },
+      "CrowdAlertOut": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "implausible": {
+            "title": "Implausible",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "density",
+              "capacity",
+              "forecast"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "minutes_to_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes To Limit"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "since": {
+            "title": "Since",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "dense",
+              "high",
+              "critical"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "zone_id": {
+            "title": "Zone Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone_id",
+          "kind",
+          "status",
+          "since",
+          "count",
+          "peak",
+          "minutes_to_limit",
+          "implausible"
+        ],
+        "title": "CrowdAlertOut",
         "type": "object"
       },
       "DecideApproval": {
@@ -913,6 +1086,71 @@
           "approved"
         ],
         "title": "DecideApproval",
+        "type": "object"
+      },
+      "Decor": {
+        "description": "Dibujo de fondo sin función operativa (contorno del edificio, césped…).",
+        "properties": {
+          "kind": {
+            "default": "edificio",
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "default": 0,
+            "maximum": 200.0,
+            "minimum": -20.0,
+            "title": "Level",
+            "type": "integer"
+          },
+          "polygon": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 20000.0,
+                  "minimum": -20000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 20000.0,
+                  "minimum": -20000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 500,
+            "minItems": 3,
+            "title": "Polygon",
+            "type": "array"
+          }
+        },
+        "required": [
+          "polygon"
+        ],
+        "title": "Decor",
+        "type": "object"
+      },
+      "DemoIn": {
+        "properties": {
+          "people": {
+            "default": 3000,
+            "maximum": 20000.0,
+            "minimum": 10.0,
+            "title": "People",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running"
+        ],
+        "title": "DemoIn",
         "type": "object"
       },
       "ErrorOut": {
@@ -981,6 +1219,155 @@
           "summary"
         ],
         "title": "EventOut",
+        "type": "object"
+      },
+      "Festival": {
+        "properties": {
+          "approximate": {
+            "default": false,
+            "title": "Approximate",
+            "type": "boolean"
+          },
+          "attribution": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Attribution",
+            "type": "string"
+          },
+          "blocked": {
+            "default": [],
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2000,
+            "title": "Blocked",
+            "type": "array"
+          },
+          "decor": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Decor"
+            },
+            "maxItems": 200,
+            "title": "Decor",
+            "type": "array"
+          },
+          "density_limits": {
+            "default": [
+              2.0,
+              4.0,
+              5.0
+            ],
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Density Limits",
+            "type": "array"
+          },
+          "georef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeoRefDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "levels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LevelDef"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "links": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LinkDef"
+            },
+            "maxItems": 500,
+            "title": "Links",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tracked_ratio": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "title": "Tracked Ratio",
+            "type": "number"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneDef"
+            },
+            "maxItems": 400,
+            "minItems": 1,
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones"
+        ],
+        "title": "Festival",
+        "type": "object"
+      },
+      "GeoRefDef": {
+        "properties": {
+          "lat": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon",
+            "type": "number"
+          },
+          "rotation": {
+            "default": 0,
+            "maximum": 360.0,
+            "minimum": -360.0,
+            "title": "Rotation",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "GeoRefDef",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1062,6 +1449,17 @@
             ],
             "title": "Latitude"
           },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
           "life_threat": {
             "title": "Life Threat",
             "type": "boolean"
@@ -1137,6 +1535,28 @@
             "title": "Version",
             "type": "integer"
           },
+          "x": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          },
           "zone_id": {
             "anyOf": [
               {
@@ -1169,12 +1589,31 @@
           "reporter_on_telegram",
           "latitude",
           "longitude",
+          "x",
+          "y",
+          "level",
           "version",
           "created_at",
           "updated_at",
           "closed_at"
         ],
         "title": "IncidentOut",
+        "type": "object"
+      },
+      "IngestOut": {
+        "properties": {
+          "result": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Result",
+            "type": "object"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "IngestOut",
         "type": "object"
       },
       "InviteActor": {
@@ -1204,6 +1643,228 @@
           "actor_id"
         ],
         "title": "InviteActor",
+        "type": "object"
+      },
+      "LevelDef": {
+        "description": "Planta. `id` es su orden (0 = calle; negativos, sótanos).",
+        "properties": {
+          "id": {
+            "maximum": 200.0,
+            "minimum": -20.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LevelDef",
+        "type": "object"
+      },
+      "LinkDef": {
+        "description": "Paso entre dos zonas que no se tocan en el plano: escaleras, ascensor, túnel…",
+        "properties": {
+          "a": {
+            "title": "A",
+            "type": "string"
+          },
+          "a_point": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 20000.0,
+                    "minimum": -20000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 20000.0,
+                    "minimum": -20000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A Point"
+          },
+          "b": {
+            "title": "B",
+            "type": "string"
+          },
+          "b_point": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "maximum": 20000.0,
+                    "minimum": -20000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 20000.0,
+                    "minimum": -20000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B Point"
+          },
+          "kind": {
+            "default": "escalera",
+            "enum": [
+              "escalera",
+              "ascensor",
+              "paso"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "seconds": {
+            "default": 35,
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "title": "Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "title": "LinkDef",
+        "type": "object"
+      },
+      "LiveOut": {
+        "description": "Lo que cambia cada segundo: público, personal en el plano y alertas.",
+        "properties": {
+          "alerts": {
+            "items": {
+              "$ref": "#/components/schemas/CrowdAlertOut"
+            },
+            "title": "Alerts",
+            "type": "array"
+          },
+          "at": {
+            "title": "At",
+            "type": "number"
+          },
+          "cell_size": {
+            "title": "Cell Size",
+            "type": "number"
+          },
+          "cells": {
+            "items": {
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "history": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "outside": {
+            "title": "Outside",
+            "type": "integer"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "quality": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Quality",
+            "type": "object"
+          },
+          "silent": {
+            "title": "Silent",
+            "type": "integer"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "staff": {
+            "items": {
+              "$ref": "#/components/schemas/StaffLiveOut"
+            },
+            "title": "Staff",
+            "type": "array"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneLiveOut"
+            },
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "simulated",
+          "people",
+          "outside",
+          "zones",
+          "cell_size",
+          "cells",
+          "staff",
+          "alerts",
+          "history",
+          "quality",
+          "silent"
+        ],
+        "title": "LiveOut",
         "type": "object"
       },
       "LoginIn": {
@@ -1269,6 +1930,35 @@
         "title": "Offer",
         "type": "object"
       },
+      "OfferNearest": {
+        "additionalProperties": false,
+        "description": "Ofrece cada necesidad sin cubrir a la persona libre que antes puede llegar.",
+        "properties": {
+          "command_id": {
+            "maxLength": 80,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Command Id",
+            "type": "string"
+          },
+          "incident_id": {
+            "title": "Incident Id",
+            "type": "integer"
+          },
+          "type": {
+            "const": "offer_nearest",
+            "default": "offer_nearest",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "command_id",
+          "incident_id"
+        ],
+        "title": "OfferNearest",
+        "type": "object"
+      },
       "OperatorRole": {
         "enum": [
           "operador",
@@ -1276,6 +1966,55 @@
         ],
         "title": "OperatorRole",
         "type": "string"
+      },
+      "OsmPlace": {
+        "properties": {
+          "bounds": {
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Bounds",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "osm_id": {
+            "title": "Osm Id",
+            "type": "integer"
+          },
+          "osm_type": {
+            "title": "Osm Type",
+            "type": "string"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "osm_type",
+          "osm_id",
+          "name",
+          "where",
+          "bounds"
+        ],
+        "title": "OsmPlace",
+        "type": "object"
       },
       "ProposeApproval": {
         "additionalProperties": false,
@@ -1331,6 +2070,29 @@
           "reason"
         ],
         "title": "ProposeApproval",
+        "type": "object"
+      },
+      "QuickReportOut": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "text"
+        ],
+        "title": "QuickReportOut",
         "type": "object"
       },
       "ReopenIncident": {
@@ -1446,6 +2208,92 @@
         "title": "SessionOut",
         "type": "object"
       },
+      "StaffLiveOut": {
+        "properties": {
+          "actor_id": {
+            "title": "Actor Id",
+            "type": "integer"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "eta_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eta Seconds"
+          },
+          "incident_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Id"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "live",
+              "zone",
+              "outside"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "x": {
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "title": "Y",
+            "type": "number"
+          },
+          "zone_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone Id"
+          }
+        },
+        "required": [
+          "actor_id",
+          "x",
+          "y",
+          "level",
+          "zone_id",
+          "source",
+          "at",
+          "incident_id",
+          "eta_seconds"
+        ],
+        "title": "StaffLiveOut",
+        "type": "object"
+      },
       "StateOut": {
         "properties": {
           "actors": {
@@ -1469,6 +2317,10 @@
             "title": "Assignments",
             "type": "array"
           },
+          "demo_allowed": {
+            "title": "Demo Allowed",
+            "type": "boolean"
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/EventOut"
@@ -1487,6 +2339,13 @@
             "title": "Incidents",
             "type": "array"
           },
+          "quick_reports": {
+            "items": {
+              "$ref": "#/components/schemas/QuickReportOut"
+            },
+            "title": "Quick Reports",
+            "type": "array"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -1497,6 +2356,10 @@
           },
           "telegram": {
             "$ref": "#/components/schemas/TelegramOut"
+          },
+          "venue_version": {
+            "title": "Venue Version",
+            "type": "string"
           },
           "zones": {
             "items": {
@@ -1510,6 +2373,9 @@
           "revision",
           "server_time",
           "festival",
+          "venue_version",
+          "demo_allowed",
+          "quick_reports",
           "telegram",
           "zones",
           "actors",
@@ -1736,6 +2602,19 @@
             "title": "Command Id",
             "type": "string"
           },
+          "device_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "pattern": "^[\\x21-\\x7e]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Id"
+          },
           "expected_version": {
             "minimum": 1.0,
             "title": "Expected Version",
@@ -1911,6 +2790,19 @@
             ],
             "title": "Latitude"
           },
+          "level": {
+            "anyOf": [
+              {
+                "maximum": 200.0,
+                "minimum": -20.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
           "life_threat": {
             "anyOf": [
               {
@@ -1991,6 +2883,32 @@
             "title": "Type",
             "type": "string"
           },
+          "x": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": -20000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": -20000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          },
           "zone_id": {
             "anyOf": [
               {
@@ -2049,6 +2967,377 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VenueOut": {
+        "description": "Recinto tal como lo recibe la sala: con el punto representativo de cada zona.",
+        "properties": {
+          "anchors": {
+            "additionalProperties": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 20000.0,
+                  "minimum": -20000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 20000.0,
+                  "minimum": -20000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "default": {},
+            "title": "Anchors",
+            "type": "object"
+          },
+          "approximate": {
+            "default": false,
+            "title": "Approximate",
+            "type": "boolean"
+          },
+          "attribution": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Attribution",
+            "type": "string"
+          },
+          "blocked": {
+            "default": [],
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 2000,
+            "title": "Blocked",
+            "type": "array"
+          },
+          "decor": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Decor"
+            },
+            "maxItems": 200,
+            "title": "Decor",
+            "type": "array"
+          },
+          "density_limits": {
+            "default": [
+              2.0,
+              4.0,
+              5.0
+            ],
+            "maxItems": 3,
+            "minItems": 3,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Density Limits",
+            "type": "array"
+          },
+          "georef": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GeoRefDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "levels": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LevelDef"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "links": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/LinkDef"
+            },
+            "maxItems": 500,
+            "title": "Links",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tracked_ratio": {
+            "default": 1.0,
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "title": "Tracked Ratio",
+            "type": "number"
+          },
+          "zones": {
+            "items": {
+              "$ref": "#/components/schemas/ZoneDef"
+            },
+            "maxItems": 400,
+            "minItems": 1,
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "zones"
+        ],
+        "title": "VenueOut",
+        "type": "object"
+      },
+      "VenueSourceIn": {
+        "description": "De dónde sale el recinto que se quiere previsualizar.",
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data"
+          },
+          "name": {
+            "default": "",
+            "maxLength": 120,
+            "title": "Name",
+            "type": "string"
+          },
+          "osm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OsmPlace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample": {
+            "default": "estadio",
+            "enum": [
+              "festival",
+              "estadio"
+            ],
+            "title": "Sample",
+            "type": "string"
+          },
+          "sectors": {
+            "default": 16,
+            "maximum": 48.0,
+            "minimum": 4.0,
+            "title": "Sectors",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "sample",
+              "file",
+              "osm"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "tiers": {
+            "default": 2,
+            "maximum": 6.0,
+            "minimum": 1.0,
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "VenueSourceIn",
+        "type": "object"
+      },
+      "ZoneDef": {
+        "properties": {
+          "aliases": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "capacity": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "id": {
+            "pattern": "^[a-z0-9_]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "general",
+            "maxLength": 40,
+            "title": "Kind",
+            "type": "string"
+          },
+          "level": {
+            "default": 0,
+            "maximum": 200.0,
+            "minimum": -20.0,
+            "title": "Level",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "polygon": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "maximum": 20000.0,
+                      "minimum": -20000.0,
+                      "type": "number"
+                    },
+                    {
+                      "maximum": 20000.0,
+                      "minimum": -20000.0,
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "maxItems": 500,
+                "minItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Polygon"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ZoneDef",
+        "type": "object"
+      },
+      "ZoneLiveOut": {
+        "properties": {
+          "capacity_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity Ratio"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "density": {
+            "title": "Density",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "implausible": {
+            "title": "Implausible",
+            "type": "boolean"
+          },
+          "minutes_to_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes To Limit"
+          },
+          "peak": {
+            "title": "Peak",
+            "type": "number"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "dense",
+              "high",
+              "critical"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "count",
+          "density",
+          "peak",
+          "capacity_ratio",
+          "rate",
+          "minutes_to_limit",
+          "status",
+          "implausible"
+        ],
+        "title": "ZoneLiveOut",
         "type": "object"
       },
       "ZoneOut": {
@@ -2396,6 +3685,7 @@
                     "decide_approval": "#/components/schemas/DecideApproval",
                     "invite_actor": "#/components/schemas/InviteActor",
                     "offer": "#/components/schemas/Offer",
+                    "offer_nearest": "#/components/schemas/OfferNearest",
                     "propose_approval": "#/components/schemas/ProposeApproval",
                     "reopen_incident": "#/components/schemas/ReopenIncident",
                     "unlink_telegram": "#/components/schemas/UnlinkTelegram",
@@ -2435,6 +3725,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Offer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/OfferNearest"
                   },
                   {
                     "$ref": "#/components/schemas/UpdateAssignment"
@@ -2507,6 +3800,71 @@
         "summary": "Command",
         "tags": [
           "operación"
+        ]
+      }
+    },
+    "/api/demo": {
+      "post": {
+        "description": "Arranca o para el público simulado (solo si la demostración está permitida).",
+        "operationId": "demo_api_demo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemoIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Demo",
+        "tags": [
+          "plano"
         ]
       }
     },
@@ -2583,6 +3941,160 @@
         "summary": "Candidates",
         "tags": [
           "operación"
+        ]
+      }
+    },
+    "/api/ingest/positions": {
+      "post": {
+        "description": "Lecturas de pases o sensores: `{\"readings\": [{\"id\", \"t\", \"lat\", \"lon\", …}]}`.\n\nAutenticación propia (`Authorization: Bearer <RESQVAL_INGEST_TOKEN>`): la pasarela de\nsensores no es un operador y no puede hacer nada más. Ver docs/INGESTA.md.",
+        "operationId": "ingest_api_ingest_positions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Ingest",
+        "tags": [
+          "ingesta"
+        ]
+      }
+    },
+    "/api/live": {
+      "get": {
+        "description": "Público, personal en el plano y alertas. La sala lo consulta cada 2 s.",
+        "operationId": "live_api_live_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Live",
+        "tags": [
+          "plano"
+        ]
+      }
+    },
+    "/api/occupancy.csv": {
+      "get": {
+        "description": "Aforo por zona y minuto, para analizarlo después del evento.",
+        "operationId": "occupancy_api_occupancy_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Occupancy",
+        "tags": [
+          "plano"
         ]
       }
     },
@@ -2888,6 +4400,277 @@
         "summary": "Triage Preview",
         "tags": [
           "operación"
+        ]
+      }
+    },
+    "/api/venue": {
+      "get": {
+        "operationId": "venue_api_venue_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "summary": "Venue",
+        "tags": [
+          "plano"
+        ]
+      },
+      "put": {
+        "operationId": "set_venue_api_venue_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Festival"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Venue",
+        "tags": [
+          "plano"
+        ]
+      }
+    },
+    "/api/venue/preview": {
+      "post": {
+        "description": "Interpreta un origen (ejemplo, fichero u OpenStreetMap) sin aplicar nada.",
+        "operationId": "preview_venue_api_venue_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VenueSourceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VenueOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Venue",
+        "tags": [
+          "plano"
+        ]
+      }
+    },
+    "/api/venue/search": {
+      "get": {
+        "description": "Busca un estadio o recinto por su nombre en OpenStreetMap.",
+        "operationId": "search_venue_api_venue_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 3,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OsmPlace"
+                  },
+                  "title": "Response Search Venue Api Venue Search Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Venue",
+        "tags": [
+          "plano"
         ]
       }
     },

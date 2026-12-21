@@ -44,7 +44,8 @@ function EditIncidentForm({ incident, onClose }: { incident: Incident; onClose: 
         type: 'update_incident',
         incident_id: incident.id,
         expected_version: baseVersion,
-        ...(zone ? { zone_id: zone } : { clear_zone: initialZone !== null }),
+        // La zona solo se envía si cambia: si no, se perdería el punto exacto del plano.
+        ...(zone === (initialZone ?? '') ? {} : zone ? { zone_id: zone } : { clear_zone: true }),
         location_detail: detail.trim(),
         category,
         severity,

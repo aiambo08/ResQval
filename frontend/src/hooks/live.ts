@@ -1,10 +1,11 @@
 /** Estado en vivo: snapshot de /api/state + SSE de revisiones + reloj del servidor. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
-import type { CommandInput, CommandResult, State } from '../api/types'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { CommandInput, CommandResult, Live, State } from '../api/types'
 import { useToast } from '../components/toast'
 import { api, ApiError } from '../lib/api'
 import { ERROR_HINT } from '../lib/labels'
+import { type Plan, toPlan } from '../lib/plan'
 
 export const STATE_KEY = ['state'] as const
 export const SESSION_KEY = ['session'] as const
@@ -62,6 +63,30 @@ export function useLiveState() {
   }, [queryClient])
 
   return { ...query, connection }
+}
+
+/** Público y personal en el plano. Va aparte del estado: cambia cada segundo y es prescindible. */
+export function useLiveMap(enabled: boolean): Live | null {
+  const query = useQuery({
+    queryKey: ['live'],
+    queryFn: api.live,
+    refetchInterval: 2000,
+    enabled,
+    retry: false,
+  })
+  // Sin conexión no se enseña una foto vieja como si fuera la actual.
+  return query.isError ? null : (query.data ?? null)
+}
+
+/** Plano del recinto; se vuelve a pedir solo cuando cambia su versión. */
+export function usePlan(version: string | undefined): Plan | null {
+  const query = useQuery({
+    queryKey: ['venue', version],
+    queryFn: api.venue,
+    enabled: version !== undefined,
+    staleTime: Infinity,
+  })
+  return useMemo(() => (query.data ? toPlan(query.data) : null), [query.data])
 }
 
 /** Reloj local en segundos, actualizado cada segundo. */

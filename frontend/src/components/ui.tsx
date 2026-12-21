@@ -90,6 +90,8 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="px-3 py-6 text-center text-sm text-slate-500">{children}</p>
 }
 
+const MODAL_SIZE = { md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-6xl' }
+
 /** Diálogo modal accesible basado en <dialog> (foco atrapado y Escape nativos). */
 export function Modal({
   open,
@@ -98,6 +100,7 @@ export function Modal({
   children,
   footer,
   wide = false,
+  size = wide ? 'lg' : 'md',
 }: {
   open: boolean
   title: string
@@ -105,6 +108,7 @@ export function Modal({
   children: ReactNode
   footer?: ReactNode
   wide?: boolean
+  size?: keyof typeof MODAL_SIZE
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -127,7 +131,7 @@ export function Modal({
         e.preventDefault()
         onClose()
       }}
-      className={`m-auto w-full ${wide ? 'max-w-2xl' : 'max-w-lg'} rounded-xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-black/60`}
+      className={`m-auto w-full ${MODAL_SIZE[size]} rounded-xl border border-slate-700 bg-slate-900 p-0 text-slate-100 shadow-2xl backdrop:bg-black/60`}
     >
       {open ? (
         <div className="flex max-h-[85vh] flex-col">

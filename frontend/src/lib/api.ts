@@ -4,10 +4,15 @@ import type {
   Candidate,
   CommandInput,
   CommandResult,
+  Live,
+  OsmPlace,
   RestoreResult,
   Session,
   State,
   TriagePreview,
+  Venue,
+  VenueInput,
+  VenueSource,
 } from '../api/types'
 
 export class ApiError extends Error {
@@ -63,6 +68,14 @@ export const api = {
   triage: (text: string) => post<TriagePreview>('/api/triage', { text }),
   command: (command: CommandInput, commandId = newCommandId()) =>
     post<CommandResult>('/api/commands', { ...command, command_id: commandId }),
+  live: () => request<Live>('/api/live'),
+  venue: () => request<Venue>('/api/venue'),
+  previewVenue: (source: VenueSource) => post<Venue>('/api/venue/preview', source),
+  setVenue: (venue: VenueInput) =>
+    request<Venue>('/api/venue', { method: 'PUT', body: JSON.stringify(venue) }),
+  searchVenue: (q: string) =>
+    request<OsmPlace[]>(`/api/venue/search?q=${encodeURIComponent(q)}`),
+  demo: (running: boolean, people = 3000) => post<void>('/api/demo', { running, people }),
   backups: () => request<Backup[]>('/api/backups'),
   createBackup: () => request<Backup>('/api/backups', { method: 'POST' }),
   uploadBackup: (file: Blob) =>

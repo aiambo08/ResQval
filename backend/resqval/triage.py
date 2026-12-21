@@ -170,6 +170,26 @@ INTENSIFIERS = (
     "anciana",
 )
 
+
+@dataclass(frozen=True)
+class QuickReport:
+    """Aviso de un toque: en la sala y en los botones del bot. El texto pasa por el triaje."""
+
+    key: str
+    label: str
+    text: str
+
+
+QUICK_REPORTS = (
+    QuickReport("inconsciente", "🆘 Inconsciente", "Persona inconsciente, no reacciona"),
+    QuickReport("herido", "🩹 Herido o malestar", "Persona herida o con malestar"),
+    QuickReport("pelea", "👊 Pelea o agresión", "Pelea o agresión"),
+    QuickReport("fuego", "🔥 Fuego o humo", "Fuego o humo"),
+    QuickReport("aglomeracion", "👥 Aglomeración", "Aglomeración: demasiada gente y empujones"),
+    QuickReport("perdida", "🔎 Persona perdida", "Persona perdida"),
+    QuickReport("averia", "🔧 Avería o peligro", "Avería: valla, cable o estructura en mal estado"),
+)
+
 SEVERITY_LABELS = {1: "baja", 2: "media", 3: "alta", 4: "crítica"}
 
 
